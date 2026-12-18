@@ -38,7 +38,7 @@ const personSchemaSDL = `
 `
 
 var personArgMapping = []*graphql.ArgMapping{
-	{SchemaID: "identity-registry-schema", TargetArgName: "nic", SourceArgPath: "personInfo-nic", TargetArgPath: "person"},
+	{SchemaID: "identity-registry-schema", Source: "Query.personInfo(nic:)", Target: "person(nic:)"},
 }
 
 // staticSchema is a SchemaSource that always serves the same SDL.
@@ -165,7 +165,7 @@ func (a *recordingAuditor) RequestReceived(ctx context.Context, _, _ string) {
 // newFederator returns a Federator over providers and schemas with personArgMapping.
 func newFederator(t *testing.T, providers federator.ProviderRegistry, schemas federator.SchemaSource) *federator.Federator {
 	t.Helper()
-	f, err := federator.New(federator.Deps{Providers: providers, Schemas: schemas}, federator.Options{ArgMapping: personArgMapping})
+	f, err := federator.New(t.Context(), federator.Deps{Providers: providers, Schemas: schemas}, federator.Options{ArgMapping: personArgMapping})
 	require.NoError(t, err)
 	return f
 }
@@ -201,7 +201,7 @@ func newTestService(t *testing.T, cfg *testConfig, schemas federator.SchemaSourc
 
 	registry, err := provider.NewRegistry(cfg.Providers...)
 	require.NoError(t, err)
-	f, err := federator.New(federator.Deps{
+	f, err := federator.New(t.Context(), federator.Deps{
 		Providers: federator.ProviderLookup(registry.Get),
 		Schemas:   schemas,
 	}, federator.Options{ArgMapping: cfg.ArgMapping})
@@ -333,9 +333,9 @@ func TestAnswer_DataOwnerIdentification(t *testing.T) {
 		}
 	`
 	argMapping := []*graphql.ArgMapping{
-		{SchemaID: "identity-registry-schema", TargetArgName: "nic", SourceArgPath: "personInfo-nic", TargetArgPath: "person"},
-		{SchemaID: "identity-registry-schema", TargetArgName: "nic", SourceArgPath: "fullName-nic", TargetArgPath: "person.fullName"},
-		{SchemaID: "identity-registry-schema", TargetArgName: "requestId", SourceArgPath: "sessionInfo-requestId", TargetArgPath: "session"},
+		{SchemaID: "identity-registry-schema", Source: "Query.personInfo(nic:)", Target: "person(nic:)"},
+		{SchemaID: "identity-registry-schema", Source: "Query.personInfo(nic:)", Target: "person.fullName(nic:)"},
+		{SchemaID: "identity-registry-schema", Source: "Query.sessionInfo(requestId:)", Target: "session(requestId:)"},
 	}
 
 	// setupService wires a Service whose PDP mock always requires consent and
@@ -489,8 +489,11 @@ func TestAnswer_InjectedDeps(t *testing.T) {
 
 	t.Run("rejects the query when no schema is available", func(t *testing.T) {
 		pdp := &fakePDP{resp: &policy.PdpResponse{AppAuthorized: true}}
-		s := newService(t, newFederator(t, fakeRegistry{}, failingSchemaSource{}),
-			policy.NewService(pdp, nil), consent.NotConfigured{})
+		// Without argument mappings federator.New doesn't load the schema, so the
+		// failure reaches the query.
+		f, err := federator.New(t.Context(), federator.Deps{Providers: fakeRegistry{}, Schemas: failingSchemaSource{}}, federator.Options{})
+		require.NoError(t, err)
+		s := newService(t, f, policy.NewService(pdp, nil), consent.NotConfigured{})
 
 		resp := s.Answer(context.Background(), assertion, req)
 

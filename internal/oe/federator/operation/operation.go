@@ -11,10 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/openndx/openndx/internal/oe/federator/schema"
-	"github.com/openndx/openndx/internal/oe/pkg/graphql"
 	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/vektah/gqlparser/v2/validator"
 )
@@ -43,9 +41,10 @@ type Field struct {
 	Name        string
 	// Path is the response keys from the root to this field.
 	Path []string
-	// SchemaPath is the field names from the root to this field, the path that
-	// an argument mapping's sourceArgPath names.
+	// SchemaPath is the field names from the root to this field.
 	SchemaPath []string
+	// ParentType is the name of the object type the field is selected on.
+	ParentType string
 	// Arguments are the coerced argument values, with schema defaults applied.
 	// An argument the query leaves out and that has no default is absent.
 	Arguments  map[string]any
@@ -59,7 +58,7 @@ type Field struct {
 // ArgumentBinding is an argument mapping bound to one occurrence of its
 // consumer argument.
 type ArgumentBinding struct {
-	Mapping *graphql.ArgMapping
+	Mapping *ArgumentMapping
 	// Field is the consumer field that carries the argument.
 	Field *Field
 	Value any
@@ -97,22 +96,18 @@ func Build(compiled *schema.CompiledSchema, doc *ast.QueryDocument, operationNam
 }
 
 // BindArguments binds each mapping to every occurrence of its consumer
-// argument. A sourceArgPath such as "personInfo-nic" names the field path
-// (personInfo) and the argument (nic); an argument with the same name on
-// another field doesn't match. Bindings are in mapping order, then query order.
-func (op *Operation) BindArguments(mappings []*graphql.ArgMapping) []ArgumentBinding {
+// argument: every field, at any depth, that is the mapping's source field on
+// its source type and has a value for the argument. An argument with the same
+// name on another field or type doesn't match. Bindings are in mapping order,
+// then query order.
+func (op *Operation) BindArguments(mappings []*ArgumentMapping) []ArgumentBinding {
 	var bindings []ArgumentBinding
 	for _, mapping := range mappings {
-		if mapping == nil {
-			continue
-		}
-		segments := strings.Split(mapping.SourceArgPath, "-")
-		fieldPath, argName := segments[:len(segments)-1], segments[len(segments)-1]
 		op.walk(func(field *Field) {
-			if !slices.Equal(field.SchemaPath, fieldPath) {
+			if field.ParentType != mapping.SourceType || field.Name != mapping.SourceField {
 				return
 			}
-			if value, ok := field.Arguments[argName]; ok {
+			if value, ok := field.Arguments[mapping.SourceArgument]; ok {
 				bindings = append(bindings, ArgumentBinding{Mapping: mapping, Field: field, Value: value})
 			}
 		})
@@ -205,6 +200,7 @@ func (b *builder) field(objectType *ast.Definition, responseKey string, group []
 		Name:        first.Name,
 		Path:        appendPath(path, responseKey),
 		SchemaPath:  appendPath(schemaPath, first.Name),
+		ParentType:  objectType.Name,
 		Arguments:   args,
 		Definition:  definition,
 	}

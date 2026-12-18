@@ -27,6 +27,5 @@ providers:
 
 argMappings:
   - schemaId: test-schema-123
-    targetArgName: nic
-    sourceArgPath: personInfo-nic
-    targetArgPath: person
+    source: "Query.personInfo(nic:)"
+    target: "person(nic:)"

@@ -222,8 +222,8 @@ orchestrationEngine:
     #         value: "{{env:IDENTITY_REGISTRY_API_KEY}}"
     providers: []
     # Argument mappings from consumer schema arguments to provider arguments,
-    # e.g. {schemaId: identity-registry-v1, targetArgName: nic,
-    # sourceArgPath: personInfo-nic, targetArgPath: person, targetArgType: "ID!"}
+    # e.g. {schemaId: identity-registry-v1, source: "Query.personInfo(nic:)",
+    # target: "person(nic:)", targetType: "ID!"}
     argMappings: []
     # OpenTelemetry export over OTLP/HTTP. Audit records are sent only as OTLP
     # logs, so they are dropped while no endpoint is set. For example:
