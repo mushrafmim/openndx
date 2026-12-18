@@ -30,7 +30,7 @@ const personSchemaSDL = `
 
 var personOptions = Options{
 	ArgMapping: []*graphql.ArgMapping{
-		{SchemaID: "identity-registry-schema", TargetArgName: "nic", SourceArgPath: "personInfo-nic", TargetArgPath: "person"},
+		{SchemaID: "identity-registry-schema", Source: "Query.personInfo(nic:)", Target: "person(nic:)"},
 	},
 }
 
@@ -50,26 +50,31 @@ func TestNew(t *testing.T) {
 	schemas := staticSchema("type Query { a: String }")
 
 	t.Run("fails without a provider registry", func(t *testing.T) {
-		_, err := New(Deps{Schemas: schemas}, Options{})
+		_, err := New(t.Context(), Deps{Schemas: schemas}, Options{})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "provider registry is required")
 	})
 
 	t.Run("fails without a schema source", func(t *testing.T) {
-		_, err := New(Deps{Providers: providers}, Options{})
+		_, err := New(t.Context(), Deps{Providers: providers}, Options{})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "schema source is required")
 	})
 
-	t.Run("fails when a targetArgType isn't a GraphQL type", func(t *testing.T) {
-		_, err := New(Deps{Providers: providers, Schemas: schemas}, Options{
-			ArgMapping: []*graphql.ArgMapping{{SchemaID: "identity-registry", SourceArgPath: "a-nic", TargetArgPath: "person", TargetArgName: "nic", TargetArgType: "[ID"}},
+	t.Run("fails on an argument mapping the schema doesn't have", func(t *testing.T) {
+		_, err := New(t.Context(), Deps{Providers: providers, Schemas: schemas}, Options{
+			ArgMapping: []*graphql.ArgMapping{{SchemaID: "identity-registry", Source: "Query.a(nic:)", Target: "person(nic:)"}},
 		})
-		assert.EqualError(t, err, `fatal configuration error: argMappings[0].targetArgType: "[ID" is not a GraphQL type`)
+		assert.EqualError(t, err, `fatal configuration error: argMappings[0].source: Query.a(nic:): field Query.a has no argument nic`)
+	})
+
+	t.Run("fails when the schema can't be loaded to resolve argument mappings", func(t *testing.T) {
+		_, err := New(t.Context(), Deps{Providers: providers, Schemas: failingSchemaSource{}}, personOptions)
+		assert.ErrorContains(t, err, "fatal configuration error: load the consumer schema to resolve argMappings:")
 	})
 
 	t.Run("succeeds without optional dependencies", func(t *testing.T) {
-		f, err := New(Deps{Providers: providers, Schemas: schemas}, Options{})
+		f, err := New(t.Context(), Deps{Providers: providers, Schemas: schemas}, Options{})
 		require.NoError(t, err)
 		assert.NotNil(t, f.deps.Auditor, "a nil Auditor should default to one that records nothing")
 	})
@@ -127,7 +132,7 @@ func TestPrepare(t *testing.T) {
 	req := graphql.Request{Query: `query { personInfo(nic: "123") { fullName } }`}
 
 	t.Run("plans the provider fields the query reads and keeps its operation", func(t *testing.T) {
-		f, err := New(Deps{Providers: fakeRegistry{}, Schemas: staticSchema(personSchemaSDL)}, personOptions)
+		f, err := New(t.Context(), Deps{Providers: fakeRegistry{}, Schemas: staticSchema(personSchemaSDL)}, personOptions)
 		require.NoError(t, err)
 
 		plan, rejected := f.Prepare(context.Background(), req)
@@ -140,7 +145,8 @@ func TestPrepare(t *testing.T) {
 	})
 
 	t.Run("rejects the query when no schema is available", func(t *testing.T) {
-		f, err := New(Deps{Providers: fakeRegistry{}, Schemas: failingSchemaSource{}}, personOptions)
+		// Without argument mappings New doesn't load the schema, so the failure reaches Prepare.
+		f, err := New(t.Context(), Deps{Providers: fakeRegistry{}, Schemas: failingSchemaSource{}}, Options{})
 		require.NoError(t, err)
 
 		plan, rejected := f.Prepare(context.Background(), req)
@@ -174,7 +180,7 @@ func TestPrepare_ValidatesAgainstSchema(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run("rejects a query with a "+tt.name, func(t *testing.T) {
-			f, err := New(Deps{Providers: fakeRegistry{}, Schemas: staticSchema(schemaSDL)}, personOptions)
+			f, err := New(t.Context(), Deps{Providers: fakeRegistry{}, Schemas: staticSchema(schemaSDL)}, personOptions)
 			require.NoError(t, err)
 
 			plan, rejected := f.Prepare(context.Background(), graphql.Request{Query: tt.query})
@@ -198,7 +204,7 @@ func TestExecute(t *testing.T) {
 			"person": map[string]interface{}{"fullName": "Jane Doe"},
 		}}}
 		auditor := &recordingAuditor{}
-		f, err := New(Deps{
+		f, err := New(t.Context(), Deps{
 			Providers: fakeRegistry{"identity-registry-schema": identityRegistry},
 			Schemas:   staticSchema(personSchemaSDL),
 			Auditor:   auditor,
@@ -224,7 +230,7 @@ func TestExecute(t *testing.T) {
 
 	t.Run("audits a failed provider fetch and reports its fields as null", func(t *testing.T) {
 		auditor := &recordingAuditor{}
-		f, err := New(Deps{
+		f, err := New(t.Context(), Deps{
 			Providers: fakeRegistry{"identity-registry-schema": &fakeProvider{err: fmt.Errorf("connection refused")}},
 			Schemas:   staticSchema(personSchemaSDL),
 			Auditor:   auditor,
@@ -245,7 +251,7 @@ func TestExecute(t *testing.T) {
 
 	t.Run("rejects a plan without fetches", func(t *testing.T) {
 		identityRegistry := &fakeProvider{}
-		f, err := New(Deps{
+		f, err := New(t.Context(), Deps{
 			Providers: fakeRegistry{"identity-registry-schema": identityRegistry},
 			Schemas:   staticSchema(personSchemaSDL),
 		}, personOptions)
@@ -310,7 +316,7 @@ func TestPrepare_KeepsQueryValuesOutOfTheLog(t *testing.T) {
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 			t.Cleanup(func() { slog.SetDefault(previous) })
 
-			f, err := New(Deps{
+			f, err := New(t.Context(), Deps{
 				Providers: fakeRegistry{"identity-registry-schema": &fakeProvider{}},
 				Schemas:   staticSchema(schemaSDL),
 			}, Options{})
@@ -347,7 +353,7 @@ func TestFederate_SharedSchemaConcurrently(t *testing.T) {
 	identityRegistry := &fakeProvider{resp: graphql.Response{Data: map[string]interface{}{
 		"person": map[string]interface{}{"fullName": "Jane Doe", "address": "Central City"},
 	}}}
-	f, err := New(Deps{
+	f, err := New(t.Context(), Deps{
 		Providers: fakeRegistry{"identity-registry-schema": identityRegistry},
 		Schemas:   fixedSchema{compiled},
 	}, personOptions)

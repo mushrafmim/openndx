@@ -52,17 +52,26 @@ Each entry is an [`OpenNSW/core/remote`](https://github.com/OpenNSW/core/tree/ma
 
 Each entry maps an argument in the consumer's query to an argument of one provider's query.
 
-The first four keys are required.
+```yaml
+argMappings:
+  - schemaId: identity-registry-v1
+    source: "Query.personInfo(nic:)"
+    target: "person(nic:)"
+    targetType: "ID!"
+```
 
-| Key             | Notes                                                                                                                                                                                                                                                                                          |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schemaId`      | The provider this mapping applies to, its `id` in `providers`. The OE exits at startup if no provider has that `id`.                                                                                                                                                                           |
-| `targetArgName` | The argument name the provider expects.                                                                                                                                                                                                                                                        |
-| `sourceArgPath` | The consumer-side argument: the consumer field path from the root, then the argument name, joined with dashes. `personInfo-nic` is the `nic` argument of the root field `personInfo`; an argument with the same name on another field doesn't match.                                           |
-| `targetArgPath` | The provider field the argument is attached to: a leading part of the provider field path, for example `person` for the field `person.fullName`. The argument is attached to that field only, not to the fields above it.                                                                      |
-| `targetArgType` | Optional. The type of the provider's argument in the provider's schema, written as in GraphQL, for example `ID!` or `[String!]`. Set it when the provider's type differs from the consumer's: a different scalar, enum or input type name. The OE exits at startup if it isn't a GraphQL type. |
+`schemaId`, `source` and `target` are required.
 
-A mapped argument is sent with every provider field under its `targetArgPath` that is selected below the consumer field carrying the argument. When aliases give the same mapped argument different values, the OE sends a separate provider query for each value.
+| Key          | Notes                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemaId`   | The provider this mapping applies to, its `id` in `providers`. The OE exits at startup if no provider has that `id`.                                                                                                                                                                                                                                                                                                |
+| `source`     | The consumer argument, as a [schema coordinate](https://spec.graphql.org/draft/#sec-Schema-Coordinates) `Type.field(argument:)`: `Query.personInfo(nic:)` is the `nic` argument of the root field `personInfo`. The OE exits at startup if the value isn't in that form, or if the consumer schema has no such object type, field or argument. An argument with the same name on another field doesn't match.       |
+| `target`     | The provider field the argument is attached to, as a dot-separated path, then the provider's argument name: `person(nic:)`, or `vehicle.getVehicleInfos(ownerNic:)`. The path is a leading part of the provider field path, for example `person` for the field `person.fullName`. The argument is attached to that field only, not to the fields above it. The OE exits at startup if the value isn't in that form. |
+| `targetType` | Optional. The type of the provider's argument in the provider's schema, written as in GraphQL, for example `ID!` or `[String!]`. Set it when the provider's type differs from the consumer's: a different scalar, enum or input type name. The OE exits at startup if it isn't a GraphQL type.                                                                                                                      |
+
+The OE exits at startup if two mappings have the same `schemaId`, `source` and `target`. Mappings with different sources may share a target, such as `Query.personInfo(nic:)` and `Query.ownerOf(nic:)` both mapped to `person(nic:)`.
+
+A mapping binds wherever its source field appears in a query, because a coordinate names the field by its parent type, not by a path from the root. `PersonInfo.ownedVehicles(year:)` binds under `personInfo` and under any other field of type `PersonInfo`. A mapped argument is sent with every provider field under its `target` path that is selected below the consumer field carrying the argument. When two places in one query, such as two aliases, give the same mapped argument different values, the OE sends a separate provider query for each value.
 
 The OE sends each mapped argument as a variable in the [GraphQL over HTTP](https://http-spec.graphql.org/draft/) `variables` member, not written into the query text. The value is the consumer's, after variable defaults and schema defaults are applied, and it may be a list or an input object. For example, with the mapping above, the Identity Registry provider receives:
 
@@ -73,7 +82,7 @@ The OE sends each mapped argument as a variable in the [GraphQL over HTTP](https
 }
 ```
 
-The variable is named after `targetArgName`, with a suffix such as `_2` when two mapped arguments in one query share a name. It is declared with `targetArgType` when set. Otherwise it is declared with the consumer argument's type, made non-null when the value isn't null. The provider rejects the query when that type doesn't fit its argument, so set `targetArgType` when the types differ. The example above is declared `ID!` because the Identity Registry mapping sets `targetArgType: "ID!"`: the consumer schema declares `nic: String!`, and a `String!` variable can't be passed to the provider's `ID!` argument, even though an inlined string literal could.
+The variable is named after the provider's argument in `target`, with a suffix such as `_2` when two mapped arguments in one query share a name. It is declared with `targetType` when set. Otherwise it is declared with the consumer argument's type, made non-null when the value isn't null. The provider rejects the query when that type doesn't fit its argument, so set `targetType` when the types differ. The example above is declared `ID!` because the mapping sets `targetType: "ID!"`: the consumer schema declares `nic: String!`, and a `String!` variable can't be passed to the provider's `ID!` argument, even though an inlined string literal could.
 
 ### idp
 

@@ -73,17 +73,17 @@ providers:
 # PROVIDER_CONFIGURATION.md.
 argMappings:
   - schemaId: identity-registry-v1
-    targetArgName: nic
-    sourceArgPath: personInfo-nic
-    targetArgPath: person
+    # The consumer argument, as a schema coordinate.
+    source: "Query.personInfo(nic:)"
+    # The provider field path and the argument's name there.
+    target: "person(nic:)"
     # The provider argument's type, when it differs from the consumer's: both
     # providers declare nic as ID!, and the consumer schema has String!.
-    targetArgType: "ID!"
+    targetType: "ID!"
   - schemaId: civil-registry-v1
-    targetArgName: nic
-    sourceArgPath: personInfo-nic
-    targetArgPath: getPersonInfo
-    targetArgType: "ID!"
+    source: "Query.personInfo(nic:)"
+    target: "getPersonInfo(nic:)"
+    targetType: "ID!"
 
 # OpenTelemetry export over OTLP/HTTP. Audit records go only to the OTLP log
 # endpoint, never to stdout: with no endpoint, export is off and audit records

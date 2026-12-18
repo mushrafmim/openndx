@@ -12,10 +12,8 @@ import (
 	"strings"
 
 	"github.com/openndx/openndx/internal/oe/federator/operation"
-	"github.com/openndx/openndx/internal/oe/pkg/graphql"
 	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/vektah/gqlparser/v2/formatter"
-	"github.com/vektah/gqlparser/v2/parser"
 )
 
 // Plan is the set of provider operations that answer a normalized consumer
@@ -71,15 +69,13 @@ type elementScope struct {
 }
 
 // buildPlan plans the provider operations for op. Each argument mapping is
-// attached only at its targetArgPath, with the value bound from the consumer
-// field that carries it or one of its ancestors. targetTypes holds the parsed
-// targetArgType of the mappings that set one.
-func buildPlan(op *operation.Operation, mappings []*graphql.ArgMapping, targetTypes map[*graphql.ArgMapping]*ast.Type) (*Plan, error) {
+// attached only at its target path, with the value bound from the consumer
+// field that carries it or one of its ancestors.
+func buildPlan(op *operation.Operation, mappings []*operation.ArgumentMapping) (*Plan, error) {
 	p := &planner{
-		targetTypes: targetTypes,
-		bindings:    op.BindArguments(mappings),
-		plan:        &Plan{op: op, sources: map[*operation.Field]*fetch{}},
-		byKey:       map[string]*fetch{},
+		bindings: op.BindArguments(mappings),
+		plan:     &Plan{op: op, sources: map[*operation.Field]*fetch{}},
+		byKey:    map[string]*fetch{},
 	}
 	if err := p.fields(op.Fields, nil); err != nil {
 		return nil, err
@@ -88,34 +84,6 @@ func buildPlan(op *operation.Operation, mappings []*graphql.ArgMapping, targetTy
 		f.query, f.variables = f.print()
 	}
 	return p.plan, nil
-}
-
-// targetArgTypes parses the targetArgType of each mapping that sets one.
-func targetArgTypes(mappings []*graphql.ArgMapping) (map[*graphql.ArgMapping]*ast.Type, error) {
-	types := map[*graphql.ArgMapping]*ast.Type{}
-	for i, mapping := range mappings {
-		if mapping == nil || mapping.TargetArgType == "" {
-			continue
-		}
-		typ, err := parseType(mapping.TargetArgType)
-		if err != nil {
-			return nil, fmt.Errorf("argMappings[%d].targetArgType: %w", i, err)
-		}
-		types[mapping] = typ
-	}
-	return types, nil
-}
-
-// parseType parses a GraphQL type reference such as "[String!]!".
-func parseType(s string) (*ast.Type, error) {
-	doc, err := parser.ParseQuery(&ast.Source{Input: "query($v: " + s + ") { __typename }"})
-	if err == nil && len(doc.Operations) == 1 && len(doc.Operations[0].VariableDefinitions) == 1 {
-		// The round trip rejects anything after the type, such as a default value.
-		if typ := doc.Operations[0].VariableDefinitions[0].Type; typ.String() == strings.Join(strings.Fields(s), "") {
-			return typ, nil
-		}
-	}
-	return nil, fmt.Errorf("%q is not a GraphQL type", s)
 }
 
 // ProviderField is a field of a provider schema: the schema's ID and the
@@ -149,10 +117,9 @@ func (p *Plan) RequiredFields() []ProviderField {
 }
 
 type planner struct {
-	targetTypes map[*graphql.ArgMapping]*ast.Type
-	bindings    []operation.ArgumentBinding
-	plan        *Plan
-	byKey       map[string]*fetch
+	bindings []operation.ArgumentBinding
+	plan     *Plan
+	byKey    map[string]*fetch
 }
 
 // fields plans fields. scope is nil outside a provider list.
@@ -244,7 +211,7 @@ func (p *planner) fetchFor(field *operation.Field) (*fetch, error) {
 
 // arguments returns the mapped arguments for the provider field that serves
 // field: the bindings for its schema, carried by field or an
-// ancestor, whose targetArgPath leads to the provider field. The first binding
+// ancestor, whose target path leads to the provider field. The first binding
 // for each target path and argument wins; the result is sorted.
 func (p *planner) arguments(field *operation.Field) ([]providerArgument, error) {
 	info := field.SourceInfo
@@ -253,24 +220,24 @@ func (p *planner) arguments(field *operation.Field) ([]providerArgument, error) 
 	for _, binding := range p.bindings {
 		mapping := binding.Mapping
 		if mapping.SchemaID != info.SchemaID ||
-			!isPathPrefix(info.ProviderField, mapping.TargetArgPath) ||
+			!isPathPrefix(info.ProviderField, mapping.TargetPath) ||
 			!hasPrefix(field.Path, binding.Field.Path) {
 			continue
 		}
-		id := [2]string{mapping.TargetArgPath, mapping.TargetArgName}
+		id := [2]string{mapping.TargetPath, mapping.TargetArgument}
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
 
-		typ := p.targetTypes[mapping]
+		typ := mapping.TargetType
 		if typ == nil {
 			var err error
 			if typ, err = consumerArgType(binding); err != nil {
 				return nil, err
 			}
 		}
-		args = append(args, providerArgument{path: mapping.TargetArgPath, name: mapping.TargetArgName, typ: typ, value: binding.Value})
+		args = append(args, providerArgument{path: mapping.TargetPath, name: mapping.TargetArgument, typ: typ, value: binding.Value})
 	}
 	sort.Slice(args, func(i, j int) bool {
 		if args[i].path != args[j].path {
@@ -282,13 +249,13 @@ func (p *planner) arguments(field *operation.Field) ([]providerArgument, error) 
 }
 
 // consumerArgType returns the type to declare for a mapping without a
-// targetArgType: the consumer argument's type, made non-null when the value
+// targetType: the consumer argument's type, made non-null when the value
 // isn't null so that it also fits a non-null provider argument.
 func consumerArgType(binding operation.ArgumentBinding) (*ast.Type, error) {
-	segments := strings.Split(binding.Mapping.SourceArgPath, "-")
-	argDef := binding.Field.Definition.Arguments.ForName(segments[len(segments)-1])
+	argName := binding.Mapping.SourceArgument
+	argDef := binding.Field.Definition.Arguments.ForName(argName)
 	if argDef == nil {
-		return nil, fmt.Errorf("argument %s of %s has no definition", segments[len(segments)-1], strings.Join(binding.Field.SchemaPath, "."))
+		return nil, fmt.Errorf("argument %s of %s has no definition", argName, strings.Join(binding.Field.SchemaPath, "."))
 	}
 	typ := argDef.Type
 	if binding.Value != nil && !typ.NonNull {

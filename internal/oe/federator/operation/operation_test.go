@@ -104,6 +104,8 @@ func TestBuild(t *testing.T) {
 
 		fullName := person.Selections[0]
 		assert.Equal(t, []string{"personInfo", "fullName"}, fullName.Path)
+		assert.Equal(t, "Query", person.ParentType)
+		assert.Equal(t, "PersonInfo", fullName.ParentType)
 		assert.Equal(t, &schema.SourceInfo{SchemaID: "identity-registry-v1", ProviderField: "person.fullName"}, fullName.SourceInfo)
 		assert.Nil(t, fullName.Selections)
 
@@ -256,48 +258,73 @@ func TestBuild(t *testing.T) {
 }
 
 func TestBindArguments(t *testing.T) {
-	identityRegistry := &graphql.ArgMapping{SchemaID: "identity-registry-v1", SourceArgPath: "personInfo-nic", TargetArgPath: "person", TargetArgName: "nic"}
-	vehicleRegistry := &graphql.ArgMapping{SchemaID: "vehicle-registry-v1", SourceArgPath: "personInfo-ownedVehicles-year", TargetArgPath: "vehicle.getVehicleInfos", TargetArgName: "year"}
+	mappings := resolve(t,
+		&graphql.ArgMapping{SchemaID: "identity-registry-v1", Source: "Query.personInfo(nic:)", Target: "person(nic:)"},
+		&graphql.ArgMapping{SchemaID: "vehicle-registry-v1", Source: "PersonInfo.ownedVehicles(year:)", Target: "vehicle.getVehicleInfos(year:)"},
+	)
+	identityRegistry, vehicleRegistry := mappings[0], mappings[1]
 
-	t.Run("binds each occurrence by the full path", func(t *testing.T) {
+	t.Run("binds a root field's argument at each occurrence", func(t *testing.T) {
 		op := mustBuild(t, `
 			query {
-				a: personInfo(nic: "111") { ownedVehicles(year: 2024) { make } }
+				a: personInfo(nic: "111") { fullName }
 				b: personInfo(nic: "222") { fullName }
 				ownerOf(nic: "333") { fullName }
 			}`, nil)
 
-		bindings := op.BindArguments([]*graphql.ArgMapping{identityRegistry, vehicleRegistry, nil})
+		bindings := op.BindArguments(mappings)
 
-		require.Len(t, bindings, 3)
+		require.Len(t, bindings, 2)
 		assert.Same(t, identityRegistry, bindings[0].Mapping)
 		assert.Equal(t, "111", bindings[0].Value)
 		assert.Equal(t, []string{"a"}, bindings[0].Field.Path)
 		assert.Equal(t, "222", bindings[1].Value)
 		assert.Equal(t, []string{"b"}, bindings[1].Field.Path)
+	})
+
+	t.Run("binds a nested field's argument wherever its type appears", func(t *testing.T) {
+		op := mustBuild(t, `
+			query {
+				personInfo(nic: "111") { ownedVehicles(year: 2024) { make } }
+				ownerOf(nic: "333") { ownedVehicles(year: 2023) { make } }
+			}`, nil)
+
+		bindings := op.BindArguments(mappings)
+
+		require.Len(t, bindings, 3)
+		assert.Same(t, identityRegistry, bindings[0].Mapping)
+		assert.Same(t, vehicleRegistry, bindings[1].Mapping)
+		assert.Equal(t, int64(2024), bindings[1].Value)
+		assert.Equal(t, []string{"personInfo", "ownedVehicles"}, bindings[1].Field.Path)
 		assert.Same(t, vehicleRegistry, bindings[2].Mapping)
-		assert.Equal(t, int64(2024), bindings[2].Value)
-		assert.Equal(t, []string{"a", "ownedVehicles"}, bindings[2].Field.Path)
+		assert.Equal(t, int64(2023), bindings[2].Value)
+		assert.Equal(t, []string{"ownerOf", "ownedVehicles"}, bindings[2].Field.Path)
 	})
 
 	t.Run("binds a default value and skips an absent argument", func(t *testing.T) {
 		op := mustBuild(t, `query { personInfo(nic: "1") { ownedVehicles { make } } }`, nil)
-		lang := &graphql.ArgMapping{SourceArgPath: "personInfo-lang"}
+		lang := resolve(t, &graphql.ArgMapping{SchemaID: "identity-registry-v1", Source: "Query.personInfo(lang:)", Target: "person(lang:)"})[0]
 
-		bindings := op.BindArguments([]*graphql.ArgMapping{lang, vehicleRegistry})
+		bindings := op.BindArguments([]*ArgumentMapping{lang, vehicleRegistry})
 
 		require.Len(t, bindings, 1)
 		assert.Same(t, lang, bindings[0].Mapping)
 		assert.Equal(t, "en", bindings[0].Value)
 	})
 
-	t.Run("doesn't bind an argument by name alone", func(t *testing.T) {
+	t.Run("doesn't bind an argument with the same name on another field", func(t *testing.T) {
 		op := mustBuild(t, `query { ownerOf(nic: "1") { fullName } }`, nil)
 
-		bindings := op.BindArguments([]*graphql.ArgMapping{{SourceArgPath: "nic"}, {SourceArgPath: "personInfo-nic"}})
-
-		assert.Empty(t, bindings)
+		assert.Empty(t, op.BindArguments([]*ArgumentMapping{identityRegistry}))
 	})
+}
+
+// resolve resolves mappings against testSchema.
+func resolve(t *testing.T, mappings ...*graphql.ArgMapping) []*ArgumentMapping {
+	t.Helper()
+	resolved, err := ResolveArgumentMappings(compile(t), mappings)
+	require.NoError(t, err)
+	return resolved
 }
 
 func TestDataOwnerID(t *testing.T) {
@@ -381,10 +408,13 @@ other (personInfo) nic=FL-7316048259
 	assert.ErrorIs(t, err, ErrAmbiguousIdentifier, "the query asks about two data owners")
 
 	// The argument mappings in cmd/oe/config.example.yaml.
-	identityRegistry := &graphql.ArgMapping{SchemaID: "identity-registry-v1", SourceArgPath: "personInfo-nic", TargetArgPath: "person", TargetArgName: "nic"}
-	civilRegistry := &graphql.ArgMapping{SchemaID: "civil-registry-v1", SourceArgPath: "personInfo-nic", TargetArgPath: "getPersonInfo", TargetArgName: "nic"}
+	mappings, err := ResolveArgumentMappings(compiled, []*graphql.ArgMapping{
+		{SchemaID: "identity-registry-v1", Source: "Query.personInfo(nic:)", Target: "person(nic:)"},
+		{SchemaID: "civil-registry-v1", Source: "Query.personInfo(nic:)", Target: "getPersonInfo(nic:)"},
+	})
+	require.NoError(t, err)
 	var bound []string
-	for _, binding := range op.BindArguments([]*graphql.ArgMapping{identityRegistry, civilRegistry}) {
+	for _, binding := range op.BindArguments(mappings) {
 		bound = append(bound, fmt.Sprintf("%s %s=%v", binding.Mapping.SchemaID, strings.Join(binding.Field.Path, "."), binding.Value))
 	}
 	assert.Equal(t, []string{"identity-registry-v1 citizen=FL-4829105736", "identity-registry-v1 other=FL-7316048259", "civil-registry-v1 citizen=FL-4829105736", "civil-registry-v1 other=FL-7316048259"}, bound)

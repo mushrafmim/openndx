@@ -51,15 +51,13 @@ providers:
 argMappings:
   # Both providers declare nic as ID!; the consumer schema has String!.
   - schemaId: identity-registry-v1
-    targetArgName: nic
-    sourceArgPath: personInfo-nic
-    targetArgPath: person
-    targetArgType: "ID!"
+    source: "Query.personInfo(nic:)"
+    target: "person(nic:)"
+    targetType: "ID!"
   - schemaId: civil-registry-v1
-    targetArgName: nic
-    sourceArgPath: personInfo-nic
-    targetArgPath: getPersonInfo
-    targetArgType: "ID!"
+    source: "Query.personInfo(nic:)"
+    target: "getPersonInfo(nic:)"
+    targetType: "ID!"
 
 # OpenTelemetry export over OTLP/HTTP. Audit records go only to the OTLP log
 # endpoint, never to stdout: with no endpoint, export is off and audit records

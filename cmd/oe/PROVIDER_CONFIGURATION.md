@@ -66,17 +66,16 @@ and the provider expects `person(nic: "...") { fullName }`. The mapping is:
 ```yaml
 argMappings:
   - schemaId: identity-registry-v1
-    targetArgName: nic
-    sourceArgPath: personInfo-nic
-    targetArgPath: person
+    source: "Query.personInfo(nic:)"
+    target: "person(nic:)"
 ```
 
-`sourceArgPath` is the consumer-side argument: the consumer field path from the root, then the argument name, joined with dashes (`personInfo-nic`). `targetArgPath` is the provider field the argument is attached to, a leading part of the provider field path: `person` for `person.fullName`. The argument goes on that field only. Add one mapping per provider argument.
+`source` is the consumer argument as a GraphQL schema coordinate: the type, the field and the argument, `Query.personInfo(nic:)`. For an argument of a nested field, name the field's parent type, such as `PersonInfo.ownedVehicles(year:)`. The mapping then applies wherever that field appears in a query. `target` is the provider field the argument is attached to, a leading part of the provider field path, followed by the provider's argument name: `person(nic:)` for `person.fullName`. The argument goes on that field only. Add one mapping per provider argument. The OE checks each `source` against the consumer schema at startup, and exits if the type, field or argument doesn't exist.
 
-The OE sends the value as a GraphQL variable, `person(nic: $nic)` with `{"variables": {"nic": "FL-4829105736"}}`, declared with the consumer argument's type (`String!` here). If the provider's argument has a different type, set `targetArgType` on the mapping (see [CONFIGURATION.md](CONFIGURATION.md#argmappings)). The provider validates the variable's type strictly: a `String!` variable is rejected for an `ID!` argument, though an inlined string was accepted. The sample providers declare `nic: ID!`, so their mappings set:
+The OE sends the value as a GraphQL variable, `person(nic: $nic)` with `{"variables": {"nic": "FL-4829105736"}}`, declared with the consumer argument's type (`String!` here). If the provider's argument has a different type, set `targetType` on the mapping (see [CONFIGURATION.md](CONFIGURATION.md#argmappings)). The provider validates the variable's type strictly, so a `String!` variable is rejected for an `ID!` argument. The sample providers declare `nic: ID!`, so their mappings set:
 
 ```yaml
-    targetArgType: "ID!"
+    targetType: "ID!"
 ```
 
 ## 4. Declare the fields in the GraphQL schema
@@ -90,7 +89,7 @@ type PersonInfo {
 ```
 
 - `schemaId` must match the provider's `id` in `config.yaml`.
-- `providerField` is the path in the provider's schema and must match the `fieldName` registered in step 1.
+- `providerField` is the path in the provider's schema and must match the `fieldName` registered in step 1. It names a field, not an argument, so it has no `(argument:)` part.
 
 The checked-in sample is [schema.graphql](schema.graphql). To change the schema the OE serves, edit the file named by `schemaPath` in `config.yaml` (default the `schema.graphql` next to it) and restart the OE (see [CONFIGURATION.md](CONFIGURATION.md#schema)).
 

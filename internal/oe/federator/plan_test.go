@@ -4,7 +4,6 @@
 package federator
 
 import (
-	"strconv"
 	"strings"
 	"testing"
 
@@ -23,6 +22,7 @@ enum Lang { EN SI }
 
 type Query {
 	personInfo(nic: String!, lang: Lang, year: Int, filter: Filter): PersonInfo
+	ownerOf(nic: String!): PersonInfo
 	required(nic: String!): Required!
 }
 
@@ -34,7 +34,7 @@ input Filter {
 type PersonInfo {
 	fullName: String @sourceInfo(schemaId: "identity-registry-v1", providerField: "person.fullName")
 	tags: [String] @sourceInfo(schemaId: "identity-registry-v1", providerField: "person.tags")
-	ownedVehicles: [Vehicle!] @sourceInfo(schemaId: "vehicle-registry-v1", providerField: "vehicle.list.data")
+	ownedVehicles(since: Int): [Vehicle!] @sourceInfo(schemaId: "vehicle-registry-v1", providerField: "vehicle.list.data")
 	untracked: String
 	contacts: [Contact]
 }
@@ -60,12 +60,14 @@ type Required {
 `
 
 var planTestMappings = []*graphql.ArgMapping{
-	{SchemaID: "identity-registry-v1", SourceArgPath: "personInfo-nic", TargetArgPath: "person", TargetArgName: "nic"},
-	{SchemaID: "identity-registry-v1", SourceArgPath: "personInfo-lang", TargetArgPath: "person", TargetArgName: "lang"},
-	{SchemaID: "identity-registry-v1", SourceArgPath: "personInfo-year", TargetArgPath: "person", TargetArgName: "year"},
-	{SchemaID: "vehicle-registry-v1", SourceArgPath: "personInfo-nic", TargetArgPath: "vehicle.list", TargetArgName: "ownerNic"},
-	{SchemaID: "vehicle-registry-v1", SourceArgPath: "personInfo-filter", TargetArgPath: "vehicle.list", TargetArgName: "filter", TargetArgType: "VehicleFilter"},
-	{SchemaID: "identity-registry-v1", SourceArgPath: "required-nic", TargetArgPath: "required", TargetArgName: "nic"},
+	{SchemaID: "identity-registry-v1", Source: "Query.personInfo(nic:)", Target: "person(nic:)"},
+	{SchemaID: "identity-registry-v1", Source: "Query.personInfo(lang:)", Target: "person(lang:)"},
+	{SchemaID: "identity-registry-v1", Source: "Query.personInfo(year:)", Target: "person(year:)"},
+	{SchemaID: "vehicle-registry-v1", Source: "Query.personInfo(nic:)", Target: "vehicle.list(ownerNic:)"},
+	{SchemaID: "vehicle-registry-v1", Source: "Query.personInfo(filter:)", Target: "vehicle.list(filter:)", TargetType: "VehicleFilter"},
+	{SchemaID: "identity-registry-v1", Source: "Query.required(nic:)", Target: "required(nic:)"},
+	{SchemaID: "vehicle-registry-v1", Source: "Query.ownerOf(nic:)", Target: "vehicle.list(ownerNic:)"},
+	{SchemaID: "vehicle-registry-v1", Source: "PersonInfo.ownedVehicles(since:)", Target: "vehicle.list(since:)"},
 }
 
 // planFor normalizes and plans query against planTestSchema.
@@ -84,9 +86,9 @@ func planWith(t *testing.T, query string, variables map[string]any, mappings []*
 	require.Empty(t, validator.ValidateWithRules(compiled.Schema, doc, nil), "the test query must be valid")
 	op, err := operation.Build(compiled, doc, "", variables)
 	require.NoError(t, err)
-	targetTypes, err := targetArgTypes(mappings)
+	resolved, err := operation.ResolveArgumentMappings(compiled, mappings)
 	require.NoError(t, err)
-	p, err := buildPlan(op, mappings, targetTypes)
+	p, err := buildPlan(op, resolved)
 	require.NoError(t, err)
 	return op, p
 }
@@ -161,13 +163,13 @@ func TestBuildPlan(t *testing.T) {
 		assert.Equal(t, map[string]any{"nic": "1", "year": nil}, p.fetches[0].variables)
 	})
 
-	t.Run("forwards an object variable with its targetArgType", func(t *testing.T) {
+	t.Run("forwards an object variable with its targetType", func(t *testing.T) {
 		_, p := planFor(t, `query ($filter: Filter) { personInfo(nic: "1", filter: $filter) { ownedVehicles { regNo } } }`,
 			map[string]any{"filter": map[string]any{"makes": []any{"Toyota", "Honda"}, "since": float64(2020)}})
 
 		require.Len(t, p.fetches, 1)
 		assert.Equal(t, `query Queryvehicle_registry_v1 ($filter: VehicleFilter, $ownerNic: String!) { vehicle { list(filter: $filter, ownerNic: $ownerNic) { data { registrationNumber } } } }`,
-			compact(p.fetches[0].query), "targetArgType is declared as given")
+			compact(p.fetches[0].query), "targetType is declared as given")
 		assert.Equal(t, map[string]any{
 			"filter":   map[string]any{"makes": []any{"Toyota", "Honda"}, "since": float64(2020)},
 			"ownerNic": "1",
@@ -182,10 +184,24 @@ func TestBuildPlan(t *testing.T) {
 		assert.Equal(t, map[string]any{"makes": []any{"Honda"}}, p.fetches[1].variables["filter"])
 	})
 
+	t.Run("binds a nested argument wherever its type appears", func(t *testing.T) {
+		_, p := planFor(t, `{
+			personInfo(nic: "1") { ownedVehicles(since: 2020) { regNo } }
+			ownerOf(nic: "2") { ownedVehicles(since: 2021) { regNo } }
+		}`, nil)
+
+		require.Len(t, p.fetches, 2, "each occurrence binds its own values, so the fetches differ")
+		for i, want := range []map[string]any{{"ownerNic": "1", "since": int64(2020)}, {"ownerNic": "2", "since": int64(2021)}} {
+			assert.Equal(t, `query Queryvehicle_registry_v1 ($ownerNic: String!, $since: Int!) { vehicle { list(ownerNic: $ownerNic, since: $since) { data { registrationNumber } } } }`,
+				compact(p.fetches[i].query))
+			assert.Equal(t, want, p.fetches[i].variables)
+		}
+	})
+
 	t.Run("suffixes a variable whose name is already taken", func(t *testing.T) {
 		_, p := planWith(t, `{ personInfo(nic: "1", year: 2024) { tags } }`, nil, []*graphql.ArgMapping{
-			{SchemaID: "identity-registry-v1", SourceArgPath: "personInfo-nic", TargetArgPath: "person", TargetArgName: "id"},
-			{SchemaID: "identity-registry-v1", SourceArgPath: "personInfo-year", TargetArgPath: "person.tags", TargetArgName: "id", TargetArgType: "ID!"},
+			{SchemaID: "identity-registry-v1", Source: "Query.personInfo(nic:)", Target: "person(id:)"},
+			{SchemaID: "identity-registry-v1", Source: "Query.personInfo(year:)", Target: "person.tags(id:)", TargetType: "ID!"},
 		})
 
 		require.Len(t, p.fetches, 1)
@@ -208,7 +224,7 @@ func TestBuildPlan(t *testing.T) {
 		op, err := operation.Build(compiled, doc, "", nil)
 		require.NoError(t, err)
 
-		_, err = buildPlan(op, planTestMappings, nil)
+		_, err = buildPlan(op, nil)
 		assert.EqualError(t, err, "list field personInfo.contacts has no @sourceInfo, so its items can't be read from a provider")
 	})
 
@@ -221,19 +237,7 @@ func TestBuildPlan(t *testing.T) {
 		op, err := operation.Build(compiled, doc, "", nil)
 		require.NoError(t, err)
 
-		_, err = buildPlan(op, planTestMappings, nil)
+		_, err = buildPlan(op, nil)
 		assert.EqualError(t, err, "introspection field __schema is not supported")
 	})
-}
-
-func TestParseType(t *testing.T) {
-	for _, s := range []string{"ID", "ID!", "[String!]!", " [ String ! ] "} {
-		typ, err := parseType(s)
-		require.NoError(t, err, s)
-		assert.Equal(t, strings.Join(strings.Fields(s), ""), typ.String())
-	}
-	for _, s := range []string{"", "!", "[String", "String = 1", "String) { a } query q($b: Int", "String @deprecated"} {
-		_, err := parseType(s)
-		assert.EqualError(t, err, strconv.Quote(s)+" is not a GraphQL type")
-	}
 }

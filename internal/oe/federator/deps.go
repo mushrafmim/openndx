@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/openndx/openndx/internal/oe/federator/operation"
 	"github.com/openndx/openndx/internal/oe/federator/schema"
 	"github.com/openndx/openndx/internal/oe/pkg/graphql"
 )
@@ -69,26 +70,43 @@ type Deps struct {
 // Options configure how queries are federated.
 type Options struct {
 	// ArgMapping maps consumer query arguments to provider query arguments.
+	// New resolves the mappings against the schema Schemas serves when New
+	// runs, so the schema source must not change afterwards.
 	ArgMapping []*graphql.ArgMapping
 }
 
 // New returns a Federator that uses deps and opts.
-// It fails fast on configuration that would reject every request.
-func New(deps Deps, opts Options) (*Federator, error) {
+// It fails fast on configuration that would reject every request, and on an
+// argument mapping the consumer schema doesn't have.
+func New(ctx context.Context, deps Deps, opts Options) (*Federator, error) {
 	if deps.Providers == nil {
 		return nil, errors.New("fatal configuration error: a provider registry is required")
 	}
 	if deps.Schemas == nil {
 		return nil, errors.New("fatal configuration error: a schema source is required")
 	}
-	targetTypes, err := targetArgTypes(opts.ArgMapping)
+	mappings, err := resolveArgMappings(ctx, deps.Schemas, opts.ArgMapping)
 	if err != nil {
 		return nil, fmt.Errorf("fatal configuration error: %w", err)
 	}
 	if deps.Auditor == nil {
 		deps.Auditor = noopAuditor{}
 	}
-	return &Federator{deps: deps, opts: opts, targetTypes: targetTypes}, nil
+	return &Federator{deps: deps, mappings: mappings}, nil
+}
+
+// resolveArgMappings resolves mappings against the active schema. Without
+// mappings the schema isn't loaded, so a schema source that fails reaches
+// Prepare, which reports it per query.
+func resolveArgMappings(ctx context.Context, schemas SchemaSource, mappings []*graphql.ArgMapping) ([]*operation.ArgumentMapping, error) {
+	if len(mappings) == 0 {
+		return nil, nil
+	}
+	compiled, err := schemas.Active(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load the consumer schema to resolve argMappings: %w", err)
+	}
+	return operation.ResolveArgumentMappings(compiled, mappings)
 }
 
 type noopAuditor struct{}

@@ -89,7 +89,7 @@ func run() error {
 	}
 
 	auditor := middleware.NewAuditor(auditSink, config.Audit.ActorType, config.Audit.ActorID)
-	queryService, err := newQueryService(config, consumerSchema, auditor)
+	queryService, err := newQueryService(context.Background(), config, consumerSchema, auditor)
 	if err != nil {
 		return err
 	}
@@ -118,13 +118,13 @@ func run() error {
 // Engine, each recording its own audit events with auditor. With pdp.url empty
 // every field is allowed and no consent is asked; with consentEngine.url empty a
 // query that needs consent is rejected.
-func newQueryService(config *Config, schemas federator.SchemaSource, auditor *middleware.Auditor) (*query.Service, error) {
+func newQueryService(ctx context.Context, config *Config, schemas federator.SchemaSource, auditor *middleware.Auditor) (*query.Service, error) {
 	providers, err := provider.NewRegistry(config.Providers...)
 	if err != nil {
 		return nil, fmt.Errorf("invalid provider configuration: %w", err)
 	}
 
-	federationObject, err := federator.New(federator.Deps{
+	federationObject, err := federator.New(ctx, federator.Deps{
 		Providers: federator.ProviderLookup(providers.Get),
 		Schemas:   schemas,
 		Auditor:   auditor,

@@ -85,11 +85,11 @@ input VehicleFilter {
 `
 
 var goldenArgMappings = []*graphql.ArgMapping{
-	{SchemaID: "identity-registry-v1", SourceArgPath: "personInfo-nic", TargetArgPath: "person", TargetArgName: "nic"},
-	{SchemaID: "civil-registry-v1", SourceArgPath: "personInfo-nic", TargetArgPath: "getPersonInfo", TargetArgName: "nic"},
-	{SchemaID: "vehicle-registry-v1", SourceArgPath: "personInfo-nic", TargetArgPath: "vehicle.getVehicleInfos", TargetArgName: "ownerNic"},
-	{SchemaID: "vehicle-registry-v1", SourceArgPath: "personInfo-vehicleFilter", TargetArgPath: "vehicle.getVehicleInfos", TargetArgName: "filter", TargetArgType: "VehicleFilterInput"},
-	{SchemaID: "vehicle-registry-v1", SourceArgPath: "vehicle-regNo", TargetArgPath: "vehicle.getVehicleByRegNo", TargetArgName: "registrationNumber"},
+	{SchemaID: "identity-registry-v1", Source: "Query.personInfo(nic:)", Target: "person(nic:)"},
+	{SchemaID: "civil-registry-v1", Source: "Query.personInfo(nic:)", Target: "getPersonInfo(nic:)"},
+	{SchemaID: "vehicle-registry-v1", Source: "Query.personInfo(nic:)", Target: "vehicle.getVehicleInfos(ownerNic:)"},
+	{SchemaID: "vehicle-registry-v1", Source: "Query.personInfo(vehicleFilter:)", Target: "vehicle.getVehicleInfos(filter:)", TargetType: "VehicleFilterInput"},
+	{SchemaID: "vehicle-registry-v1", Source: "Query.vehicle(regNo:)", Target: "vehicle.getVehicleByRegNo(registrationNumber:)"},
 }
 
 type goldenProvider struct {
@@ -163,7 +163,7 @@ var goldenCases = []goldenCase{
 		},
 	},
 	{
-		// The object and its list are forwarded as they are, with the mapping's targetArgType.
+		// The object and its list are forwarded as they are, with the mapping's targetType.
 		name: "variables_object_and_list",
 		request: graphql.Request{
 			Query: `query Vehicles($nic: String!, $filter: VehicleFilter) {
@@ -372,7 +372,7 @@ func newGoldenService(t *testing.T, env *goldenEnv) *query.Service {
 	require.NoError(t, err)
 	providers, err := provider.NewRegistry(env.providers...)
 	require.NoError(t, err)
-	f, err := federator.New(federator.Deps{
+	f, err := federator.New(t.Context(), federator.Deps{
 		Providers: federator.ProviderLookup(providers.Get),
 		Schemas:   schemas,
 		Auditor:   auditor,
