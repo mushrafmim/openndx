@@ -29,14 +29,14 @@ type ArgMapping struct {
 // against it. Each error starts with the key it is about, so that the caller
 // can prefix the mapping's position, as in argMappings[0].source.
 func (m *ArgMapping) Validate() error {
-	for _, key := range []struct{ name, value string }{
-		{"schemaId", m.SchemaID},
-		{"source", m.Source},
-		{"target", m.Target},
-	} {
-		if key.value == "" {
-			return errors.New(key.name + " is required")
-		}
+	if m.SchemaID == "" {
+		return errors.New("schemaId is required")
+	}
+	if m.Source == "" {
+		return errors.New("source is required")
+	}
+	if m.Target == "" {
+		return errors.New("target is required")
 	}
 	if _, _, _, err := ParseArgumentCoordinate(m.Source); err != nil {
 		return fmt.Errorf("source: %w", err)
