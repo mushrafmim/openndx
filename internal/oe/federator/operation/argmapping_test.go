@@ -4,8 +4,6 @@
 package operation
 
 import (
-	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/openndx/openndx/internal/oe/pkg/graphql"
@@ -94,17 +92,5 @@ func TestResolveArgumentMappings(t *testing.T) {
 			_, err := ResolveArgumentMappings(compile(t), tc.mappings)
 			assert.EqualError(t, err, tc.wantErr)
 		})
-	}
-}
-
-func TestParseType(t *testing.T) {
-	for _, s := range []string{"ID", "ID!", "[String!]!", " [ String ! ] "} {
-		typ, err := parseType(s)
-		require.NoError(t, err, s)
-		assert.Equal(t, strings.Join(strings.Fields(s), ""), typ.String())
-	}
-	for _, s := range []string{"", "!", "[String", "String = 1", "String) { a } query q($b: Int", "String @deprecated"} {
-		_, err := parseType(s)
-		assert.EqualError(t, err, strconv.Quote(s)+" is not a GraphQL type")
 	}
 }

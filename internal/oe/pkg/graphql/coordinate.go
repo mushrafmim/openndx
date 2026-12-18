@@ -6,7 +6,22 @@ package graphql
 import (
 	"fmt"
 	"strings"
+
+	"github.com/vektah/gqlparser/v2/ast"
+	"github.com/vektah/gqlparser/v2/parser"
 )
+
+// ParseType parses a GraphQL type reference such as "[String!]!".
+func ParseType(s string) (*ast.Type, error) {
+	doc, err := parser.ParseQuery(&ast.Source{Input: "query($v: " + s + ") { __typename }"})
+	if err == nil && len(doc.Operations) == 1 && len(doc.Operations[0].VariableDefinitions) == 1 {
+		// The round trip rejects anything after the type, such as a default value.
+		if typ := doc.Operations[0].VariableDefinitions[0].Type; typ.String() == strings.Join(strings.Fields(s), "") {
+			return typ, nil
+		}
+	}
+	return nil, fmt.Errorf("%q is not a GraphQL type", s)
+}
 
 // ParseArgumentCoordinate parses a schema coordinate that names a field
 // argument, Type.field(argument:), as the GraphQL spec defines it, such as

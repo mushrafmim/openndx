@@ -4,11 +4,25 @@
 package graphql
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestParseType(t *testing.T) {
+	for _, s := range []string{"ID", "ID!", "[String!]!", " [ String ! ] "} {
+		typ, err := ParseType(s)
+		require.NoError(t, err, s)
+		assert.Equal(t, strings.Join(strings.Fields(s), ""), typ.String())
+	}
+	for _, s := range []string{"", "!", "[String", "String = 1", "String) { a } query q($b: Int", "String @deprecated"} {
+		_, err := ParseType(s)
+		assert.EqualError(t, err, strconv.Quote(s)+" is not a GraphQL type")
+	}
+}
 
 func TestParseArgumentCoordinate(t *testing.T) {
 	typeName, fieldName, argName, err := ParseArgumentCoordinate("Query.personInfo(nic:)")
