@@ -53,6 +53,8 @@ func TestParseArgumentCoordinate(t *testing.T) {
 		"Query.personInfo(1nic:)",
 		"personInfo-nic",
 		"Query.person-info(nic:)",
+		"Query.personInfo(nic:)\n",
+		"Query.pérson(nic:)",
 	} {
 		_, _, _, err := ParseArgumentCoordinate(s)
 		assert.Error(t, err, s)
@@ -85,6 +87,8 @@ func TestParseArgumentPath(t *testing.T) {
 		"person(nic:)(lang:)",
 		"per son(nic:)",
 		"person(nic:lang:)",
+		"person(nic:)\n",
+		"pérson(nic:)",
 	} {
 		_, _, err := ParseArgumentPath(s)
 		assert.Error(t, err, s)
