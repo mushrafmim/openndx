@@ -239,7 +239,18 @@ func TestLoadConfigErrors(t *testing.T) {
 		{name: "invalid pdp url", extra: "pdp:\n  url: pdp.internal", wantErr: "pdp.url"},
 		{name: "invalid consent engine url", extra: "consentEngine:\n  url: ftp://ce.internal\n  ownerIdArgName: nic", wantErr: "consentEngine.url must use http or https"},
 		{name: "empty audit actor", extra: "audit:\n  actorId: \"\"", wantErr: "audit.actorType and audit.actorId"},
-		{name: "incomplete arg mapping", extra: "argMappings:\n  - schemaId: identity-registry-v1\n    source: \"Query.personInfo(nic:)\"", wantErr: "argMappings[0] must set schemaId, source and target"},
+		{name: "empty arg mapping", extra: "argMappings:\n  -", wantErr: "argMappings[0] is empty"},
+		{name: "incomplete arg mapping", extra: "argMappings:\n  - schemaId: identity-registry-v1\n    source: \"Query.personInfo(nic:)\"", wantErr: "argMappings[0].target is required"},
+		{
+			name:    "malformed arg mapping source",
+			extra:   "argMappings:\n  - schemaId: identity-registry-v1\n    source: personInfo-nic\n    target: \"person(nic:)\"",
+			wantErr: `argMappings[0].source: "personInfo-nic" is not a field argument coordinate`,
+		},
+		{
+			name:    "malformed arg mapping targetType",
+			extra:   "argMappings:\n  - schemaId: identity-registry-v1\n    source: \"Query.personInfo(nic:)\"\n    target: \"person(nic:)\"\n    targetType: \"[ID\"",
+			wantErr: `argMappings[0].targetType: "[ID" is not a GraphQL type`,
+		},
 		{
 			name:    "arg mapping for an unknown provider",
 			extra:   "providers:\n  - id: identity-registry-v1\n    url: http://identity-registry.internal\nargMappings:\n  - schemaId: identity-registy-v1\n    source: \"Query.personInfo(nic:)\"\n    target: \"person(nic:)\"",
