@@ -13,6 +13,7 @@ import (
 	"slices"
 
 	"github.com/openndx/openndx/internal/oe/federator/schema"
+	"github.com/openndx/openndx/internal/oe/pkg/graphql"
 	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/vektah/gqlparser/v2/validator"
 )
@@ -58,7 +59,7 @@ type Field struct {
 // ArgumentBinding is an argument mapping bound to one occurrence of its
 // consumer argument.
 type ArgumentBinding struct {
-	Mapping *ArgumentMapping
+	Mapping *graphql.ParsedArgMapping
 	// Field is the consumer field that carries the argument.
 	Field *Field
 	Value any
@@ -100,7 +101,7 @@ func Build(compiled *schema.CompiledSchema, doc *ast.QueryDocument, operationNam
 // its source type and has a value for the argument. An argument with the same
 // name on another field or type doesn't match. Bindings are in mapping order,
 // then query order.
-func (op *Operation) BindArguments(mappings []*ArgumentMapping) []ArgumentBinding {
+func (op *Operation) BindArguments(mappings []*graphql.ParsedArgMapping) []ArgumentBinding {
 	var bindings []ArgumentBinding
 	for _, mapping := range mappings {
 		op.walk(func(field *Field) {

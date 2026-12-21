@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestArgMapping_Validate(t *testing.T) {
@@ -20,6 +21,26 @@ func TestArgMapping_Validate(t *testing.T) {
 		m := valid
 		m.TargetType = ""
 		assert.NoError(t, m.Validate())
+	})
+
+	t.Run("parses source, target and targetType", func(t *testing.T) {
+		m := ArgMapping{SchemaID: "vehicle-registry-v1", Source: "PersonInfo.ownedVehicles(year:)", Target: "vehicle.getVehicleInfos(year:)", TargetType: "Int!"}
+		parsed, err := m.Parse()
+		require.NoError(t, err)
+		assert.Equal(t, "Int!", parsed.TargetType.String())
+		parsed.TargetType = nil
+		assert.Equal(t, ParsedArgMapping{
+			SchemaID: "vehicle-registry-v1", SourceType: "PersonInfo", SourceField: "ownedVehicles", SourceArgument: "year",
+			TargetPath: "vehicle.getVehicleInfos", TargetArgument: "year",
+		}, *parsed)
+	})
+
+	t.Run("leaves TargetType nil without targetType", func(t *testing.T) {
+		m := valid
+		m.TargetType = ""
+		parsed, err := m.Parse()
+		require.NoError(t, err)
+		assert.Nil(t, parsed.TargetType)
 	})
 
 	for name, tc := range map[string]struct {

@@ -368,15 +368,15 @@ func newGoldenService(t *testing.T, env *goldenEnv) *query.Service {
 	t.Helper()
 
 	auditor := middleware.NewAuditor(env.audit, "SERVICE", "orchestration-engine")
-	schemas, err := schema.FromSDL(goldenSchemaSDL)
+	schemas, err := schema.FromSDL(goldenSchemaSDL, goldenArgMappings)
 	require.NoError(t, err)
 	providers, err := provider.NewRegistry(env.providers...)
 	require.NoError(t, err)
-	f, err := federator.New(t.Context(), federator.Deps{
+	f, err := federator.New(federator.Deps{
 		Providers: federator.ProviderLookup(providers.Get),
 		Schemas:   schemas,
 		Auditor:   auditor,
-	}, federator.Options{ArgMapping: goldenArgMappings})
+	})
 	require.NoError(t, err)
 
 	var decider query.Policy = policy.AllowAll{}

@@ -7,11 +7,15 @@ import (
 	"context"
 
 	"github.com/openndx/openndx/internal/oe/federator/schema"
+	"github.com/openndx/openndx/internal/oe/pkg/graphql"
 )
 
-// staticSchema is a SchemaSource that always serves the same SDL.
-type staticSchema string
+// staticSchema is a SchemaSource that always serves sdl, compiled with mappings.
+type staticSchema struct {
+	sdl      string
+	mappings []*graphql.ArgMapping
+}
 
 func (s staticSchema) Active(context.Context) (*schema.CompiledSchema, error) {
-	return schema.Compile(string(s))
+	return schema.Compile(s.sdl, s.mappings)
 }

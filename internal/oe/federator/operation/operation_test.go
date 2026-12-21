@@ -60,7 +60,7 @@ type Vehicle implements Node {
 
 func compile(t *testing.T) *schema.CompiledSchema {
 	t.Helper()
-	compiled, err := schema.Compile(testSchema)
+	compiled, err := schema.Compile(testSchema, nil)
 	require.NoError(t, err)
 	return compiled
 }
@@ -305,7 +305,7 @@ func TestBindArguments(t *testing.T) {
 		op := mustBuild(t, `query { personInfo(nic: "1") { ownedVehicles { make } } }`, nil)
 		lang := resolve(t, &graphql.ArgMapping{SchemaID: "identity-registry-v1", Source: "Query.personInfo(lang:)", Target: "person(lang:)"})[0]
 
-		bindings := op.BindArguments([]*ArgumentMapping{lang, vehicleRegistry})
+		bindings := op.BindArguments([]*graphql.ParsedArgMapping{lang, vehicleRegistry})
 
 		require.Len(t, bindings, 1)
 		assert.Same(t, lang, bindings[0].Mapping)
@@ -315,16 +315,16 @@ func TestBindArguments(t *testing.T) {
 	t.Run("doesn't bind an argument with the same name on another field", func(t *testing.T) {
 		op := mustBuild(t, `query { ownerOf(nic: "1") { fullName } }`, nil)
 
-		assert.Empty(t, op.BindArguments([]*ArgumentMapping{identityRegistry}))
+		assert.Empty(t, op.BindArguments([]*graphql.ParsedArgMapping{identityRegistry}))
 	})
 }
 
-// resolve resolves mappings against testSchema.
-func resolve(t *testing.T, mappings ...*graphql.ArgMapping) []*ArgumentMapping {
+// resolve compiles testSchema with mappings and returns them resolved.
+func resolve(t *testing.T, mappings ...*graphql.ArgMapping) []*graphql.ParsedArgMapping {
 	t.Helper()
-	resolved, err := ResolveArgumentMappings(compile(t), mappings)
+	compiled, err := schema.Compile(testSchema, mappings)
 	require.NoError(t, err)
-	return resolved
+	return compiled.ArgMappings()
 }
 
 func TestDataOwnerID(t *testing.T) {
@@ -366,7 +366,11 @@ func TestDataOwnerID(t *testing.T) {
 // uses a named fragment, an inline fragment, aliases, @skip and @include with
 // variables, and two data owners.
 func TestBuild_SampleSchema(t *testing.T) {
-	src, err := schema.Load("../../../../cmd/oe/schema.graphql")
+	// The argument mappings in cmd/oe/config.example.yaml.
+	src, err := schema.Load("../../../../cmd/oe/schema.graphql", []*graphql.ArgMapping{
+		{SchemaID: "identity-registry-v1", Source: "Query.personInfo(nic:)", Target: "person(nic:)"},
+		{SchemaID: "civil-registry-v1", Source: "Query.personInfo(nic:)", Target: "getPersonInfo(nic:)"},
+	})
 	require.NoError(t, err)
 	compiled, err := src.Active(context.Background())
 	require.NoError(t, err)
@@ -407,14 +411,8 @@ other (personInfo) nic=FL-7316048259
 	_, err = op.DataOwnerID("nic")
 	assert.ErrorIs(t, err, ErrAmbiguousIdentifier, "the query asks about two data owners")
 
-	// The argument mappings in cmd/oe/config.example.yaml.
-	mappings, err := ResolveArgumentMappings(compiled, []*graphql.ArgMapping{
-		{SchemaID: "identity-registry-v1", Source: "Query.personInfo(nic:)", Target: "person(nic:)"},
-		{SchemaID: "civil-registry-v1", Source: "Query.personInfo(nic:)", Target: "getPersonInfo(nic:)"},
-	})
-	require.NoError(t, err)
 	var bound []string
-	for _, binding := range op.BindArguments(mappings) {
+	for _, binding := range op.BindArguments(compiled.ArgMappings()) {
 		bound = append(bound, fmt.Sprintf("%s %s=%v", binding.Mapping.SchemaID, strings.Join(binding.Field.Path, "."), binding.Value))
 	}
 	assert.Equal(t, []string{"identity-registry-v1 citizen=FL-4829105736", "identity-registry-v1 other=FL-7316048259", "civil-registry-v1 citizen=FL-4829105736", "civil-registry-v1 other=FL-7316048259"}, bound)

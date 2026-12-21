@@ -24,7 +24,7 @@ type PersonInfo {
 
 func TestCompile(t *testing.T) {
 	t.Run("indexes @sourceInfo and adds its declaration when missing", func(t *testing.T) {
-		compiled, err := Compile(personSchema)
+		compiled, err := Compile(personSchema, nil)
 		require.NoError(t, err)
 
 		info, ok := compiled.SourceInfo("PersonInfo", "fullName")
@@ -40,7 +40,7 @@ func TestCompile(t *testing.T) {
 	})
 
 	t.Run("accepts a declaration with the arguments in any order and nullability", func(t *testing.T) {
-		_, err := Compile(`directive @sourceInfo(providerField: String, schemaId: String!) on FIELD_DEFINITION` + personSchema)
+		_, err := Compile(`directive @sourceInfo(providerField: String, schemaId: String!) on FIELD_DEFINITION`+personSchema, nil)
 		require.NoError(t, err)
 	})
 
@@ -59,7 +59,7 @@ func TestCompile(t *testing.T) {
 		"empty providerField when nullable": `directive @sourceInfo(schemaId: String, providerField: String) on FIELD_DEFINITION type Query { a: String @sourceInfo(schemaId: "p", providerField: "") }`,
 	} {
 		t.Run("rejects "+name, func(t *testing.T) {
-			_, err := Compile(sdl)
+			_, err := Compile(sdl, nil)
 			assert.Error(t, err)
 		})
 	}
@@ -75,7 +75,7 @@ func TestCompile_RepositorySchemas(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			sdl, err := os.ReadFile(path)
 			require.NoError(t, err)
-			_, err = Compile(string(sdl))
+			_, err = Compile(string(sdl), nil)
 			require.NoError(t, err)
 		})
 	}

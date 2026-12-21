@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2026 Lanka Software Foundation
 
-package operation
+package schema
 
 import (
 	"testing"
@@ -11,29 +11,46 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestResolveArgumentMappings(t *testing.T) {
-	t.Run("resolves source, target and targetType", func(t *testing.T) {
-		resolved, err := ResolveArgumentMappings(compile(t), []*graphql.ArgMapping{
+const argMappingSchema = `
+type Query {
+	personInfo(nic: String!): PersonInfo
+	ownerOf(nic: String!): PersonInfo
+}
+
+interface Node {
+	id(x: Int): ID
+}
+
+type PersonInfo implements Node {
+	id(x: Int): ID
+	ownedVehicles(year: Int): [Vehicle]
+}
+
+type Vehicle {
+	make: String
+}
+`
+
+func TestCompile_ArgMappings(t *testing.T) {
+	t.Run("resolves the mappings in order", func(t *testing.T) {
+		compiled, err := Compile(argMappingSchema, []*graphql.ArgMapping{
 			{SchemaID: "identity-registry-v1", Source: "Query.personInfo(nic:)", Target: "person(nic:)"},
 			{SchemaID: "vehicle-registry-v1", Source: "PersonInfo.ownedVehicles(year:)", Target: "vehicle.getVehicleInfos(year:)", TargetType: "Int!"},
 		})
 		require.NoError(t, err)
-		require.Len(t, resolved, 2)
 
-		assert.Equal(t, ArgumentMapping{
+		mappings := compiled.ArgMappings()
+		require.Len(t, mappings, 2)
+		assert.Equal(t, graphql.ParsedArgMapping{
 			SchemaID: "identity-registry-v1", SourceType: "Query", SourceField: "personInfo", SourceArgument: "nic",
 			TargetPath: "person", TargetArgument: "nic",
-		}, *resolved[0])
-		assert.Equal(t, "PersonInfo", resolved[1].SourceType)
-		assert.Equal(t, "ownedVehicles", resolved[1].SourceField)
-		assert.Equal(t, "year", resolved[1].SourceArgument)
-		assert.Equal(t, "vehicle.getVehicleInfos", resolved[1].TargetPath)
-		assert.Equal(t, "year", resolved[1].TargetArgument)
-		assert.Equal(t, "Int!", resolved[1].TargetType.String())
+		}, *mappings[0])
+		assert.Equal(t, "PersonInfo", mappings[1].SourceType)
+		assert.Equal(t, "Int!", mappings[1].TargetType.String())
 	})
 
 	t.Run("accepts the same target from different sources", func(t *testing.T) {
-		_, err := ResolveArgumentMappings(compile(t), []*graphql.ArgMapping{
+		_, err := Compile(argMappingSchema, []*graphql.ArgMapping{
 			{SchemaID: "identity-registry-v1", Source: "Query.personInfo(nic:)", Target: "person(nic:)"},
 			{SchemaID: "identity-registry-v1", Source: "Query.ownerOf(nic:)", Target: "person(nic:)"},
 		})
@@ -41,9 +58,9 @@ func TestResolveArgumentMappings(t *testing.T) {
 	})
 
 	t.Run("accepts no mappings", func(t *testing.T) {
-		resolved, err := ResolveArgumentMappings(compile(t), nil)
+		compiled, err := Compile(argMappingSchema, nil)
 		require.NoError(t, err)
-		assert.Empty(t, resolved)
+		assert.Empty(t, compiled.ArgMappings())
 	})
 
 	valid := graphql.ArgMapping{SchemaID: "identity-registry-v1", Source: "Query.personInfo(nic:)", Target: "person(nic:)"}
@@ -55,9 +72,10 @@ func TestResolveArgumentMappings(t *testing.T) {
 			mappings: []*graphql.ArgMapping{&valid, nil},
 			wantErr:  "argMappings[1] is empty",
 		},
+		// ArgMapping.Parse's own tests cover the other malformed values.
 		"a malformed source": {
-			mappings: []*graphql.ArgMapping{{SchemaID: "identity-registry-v1", Source: "personInfo-nic", Target: "person(nic:)"}},
-			wantErr:  `argMappings[0].source: "personInfo-nic" is not a field argument coordinate such as Query.personInfo(nic:)`,
+			mappings: []*graphql.ArgMapping{&valid, {SchemaID: "identity-registry-v1", Source: "personInfo-nic", Target: "person(nic:)"}},
+			wantErr:  `argMappings[1].source: "personInfo-nic" is not a field argument coordinate such as Query.personInfo(nic:)`,
 		},
 		"an unknown type": {
 			mappings: []*graphql.ArgMapping{{SchemaID: "identity-registry-v1", Source: "Person.ownedVehicles(year:)", Target: "person(year:)"}},
@@ -75,21 +93,13 @@ func TestResolveArgumentMappings(t *testing.T) {
 			mappings: []*graphql.ArgMapping{{SchemaID: "identity-registry-v1", Source: "Node.id(x:)", Target: "person(x:)"}},
 			wantErr:  "argMappings[0].source: Node.id(x:): Node is not an object type",
 		},
-		"a malformed target": {
-			mappings: []*graphql.ArgMapping{{SchemaID: "identity-registry-v1", Source: "Query.personInfo(nic:)", Target: "person"}},
-			wantErr:  `argMappings[0].target: "person" is not a field path and argument such as person.address(lang:)`,
-		},
-		"a targetType that isn't a GraphQL type": {
-			mappings: []*graphql.ArgMapping{{SchemaID: "identity-registry-v1", Source: "Query.personInfo(nic:)", Target: "person(nic:)", TargetType: "[ID"}},
-			wantErr:  `argMappings[0].targetType: "[ID" is not a GraphQL type`,
-		},
 		"a repeated mapping": {
 			mappings: []*graphql.ArgMapping{&valid, {SchemaID: "identity-registry-v1", Source: "Query.personInfo(nic:)", Target: "person(nic:)", TargetType: "ID!"}},
 			wantErr:  "argMappings[1] repeats argMappings[0]: both map Query.personInfo(nic:) to person(nic:) in identity-registry-v1",
 		},
 	} {
 		t.Run("rejects "+name, func(t *testing.T) {
-			_, err := ResolveArgumentMappings(compile(t), tc.mappings)
+			_, err := Compile(argMappingSchema, tc.mappings)
 			assert.EqualError(t, err, tc.wantErr)
 		})
 	}

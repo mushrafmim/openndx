@@ -284,7 +284,7 @@ func TestCommittedConfigsLoad(t *testing.T) {
 			require.NoError(t, err)
 			_, err = provider.NewRegistry(cfg.Providers...)
 			require.NoError(t, err, "the providers are valid")
-			_, err = schema.Load(cfg.SchemaPath)
+			_, err = schema.Load(cfg.SchemaPath, cfg.ArgMappings)
 			require.NoError(t, err, "schemaPath names the schema next to the config")
 		})
 	}
@@ -340,7 +340,7 @@ func TestCommittedConfigsFederate(t *testing.T) {
 			t.Run(configFile+"/"+tc.name, func(t *testing.T) {
 				cfg, err := loadConfig([]string{"-config", configFile})
 				require.NoError(t, err)
-				schemas, err := schema.Load(cfg.SchemaPath)
+				schemas, err := schema.Load(cfg.SchemaPath, cfg.ArgMappings)
 				require.NoError(t, err)
 
 				pdp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -378,7 +378,7 @@ func TestCommittedConfigsFederate(t *testing.T) {
 				}
 
 				cfg.PDP.URL = pdp.URL
-				service, err := newQueryService(t.Context(), cfg, schemas, middleware.NewAuditor(nil, cfg.Audit.ActorType, cfg.Audit.ActorID))
+				service, err := newQueryService(cfg, schemas, middleware.NewAuditor(nil, cfg.Audit.ActorType, cfg.Audit.ActorID))
 				require.NoError(t, err)
 
 				response := service.Answer(context.Background(), &auth.ConsumerAssertion{ApplicationID: "demo-client"}, tc.request)

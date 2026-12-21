@@ -79,16 +79,14 @@ func planFor(t *testing.T, query string, variables map[string]any) (*operation.O
 // planWith is planFor with mappings in place of planTestMappings.
 func planWith(t *testing.T, query string, variables map[string]any, mappings []*graphql.ArgMapping) (*operation.Operation, *Plan) {
 	t.Helper()
-	compiled, err := schema.Compile(planTestSchema)
+	compiled, err := schema.Compile(planTestSchema, mappings)
 	require.NoError(t, err)
 	doc, err := parser.ParseQuery(&ast.Source{Input: query})
 	require.NoError(t, err)
 	require.Empty(t, validator.ValidateWithRules(compiled.Schema, doc, nil), "the test query must be valid")
 	op, err := operation.Build(compiled, doc, "", variables)
 	require.NoError(t, err)
-	resolved, err := operation.ResolveArgumentMappings(compiled, mappings)
-	require.NoError(t, err)
-	p, err := buildPlan(op, resolved)
+	p, err := buildPlan(op, compiled.ArgMappings())
 	require.NoError(t, err)
 	return op, p
 }
@@ -216,7 +214,7 @@ func TestBuildPlan(t *testing.T) {
 	})
 
 	t.Run("rejects a list field with a selection but no @sourceInfo", func(t *testing.T) {
-		compiled, err := schema.Compile(planTestSchema)
+		compiled, err := schema.Compile(planTestSchema, nil)
 		require.NoError(t, err)
 		doc, err := parser.ParseQuery(&ast.Source{Input: `{ personInfo(nic: "1") { contacts { phone } } }`})
 		require.NoError(t, err)
@@ -229,7 +227,7 @@ func TestBuildPlan(t *testing.T) {
 	})
 
 	t.Run("rejects introspection fields", func(t *testing.T) {
-		compiled, err := schema.Compile(planTestSchema)
+		compiled, err := schema.Compile(planTestSchema, nil)
 		require.NoError(t, err)
 		doc, err := parser.ParseQuery(&ast.Source{Input: `{ __schema { queryType { name } } }`})
 		require.NoError(t, err)

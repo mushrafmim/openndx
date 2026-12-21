@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/openndx/openndx/internal/oe/pkg/graphql"
 	"github.com/vektah/gqlparser/v2"
 	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/vektah/gqlparser/v2/parser"
@@ -29,12 +30,14 @@ type SourceInfo struct {
 	ProviderField string
 }
 
-// CompiledSchema is a consumer schema validated against the GraphQL spec.
+// CompiledSchema is a consumer schema validated against the GraphQL spec, with
+// the argument mappings resolved against it.
 type CompiledSchema struct {
 	// Schema is the spec AST that consumer queries are validated against.
 	Schema *ast.Schema
 
-	sourceInfo map[fieldKey]SourceInfo
+	sourceInfo  map[fieldKey]SourceInfo
+	argMappings []*graphql.ParsedArgMapping
 }
 
 type fieldKey struct{ typeName, fieldName string }
@@ -45,10 +48,18 @@ func (c *CompiledSchema) SourceInfo(typeName, fieldName string) (SourceInfo, boo
 	return info, ok
 }
 
-// Compile validates sdl against the GraphQL spec and indexes its @sourceInfo
-// directives. A schema that uses @sourceInfo without declaring it gets the
-// standard declaration; a schema that declares it differently is rejected.
-func Compile(sdl string) (*CompiledSchema, error) {
+// ArgMappings returns the argument mappings, in configuration order. They are
+// shared by all requests and must not be modified.
+func (c *CompiledSchema) ArgMappings() []*graphql.ParsedArgMapping {
+	return c.argMappings
+}
+
+// Compile validates sdl against the GraphQL spec, indexes its @sourceInfo
+// directives and resolves mappings against it. A schema that uses @sourceInfo
+// without declaring it gets the standard declaration; a schema that declares it
+// differently is rejected. A mapping whose source isn't in the schema is
+// rejected; see resolveArgMappings.
+func Compile(sdl string, mappings []*graphql.ArgMapping) (*CompiledSchema, error) {
 	doc, err := parser.ParseSchema(&ast.Source{Name: "schema", Input: sdl})
 	if err != nil {
 		return nil, err
@@ -71,7 +82,12 @@ func Compile(sdl string) (*CompiledSchema, error) {
 		return nil, err
 	}
 
-	return &CompiledSchema{Schema: schema, sourceInfo: index}, nil
+	argMappings, err := resolveArgMappings(schema, mappings)
+	if err != nil {
+		return nil, err
+	}
+
+	return &CompiledSchema{Schema: schema, sourceInfo: index, argMappings: argMappings}, nil
 }
 
 // checkSourceInfoDeclaration rejects a @sourceInfo declaration that the

@@ -41,11 +41,14 @@ var personArgMapping = []*graphql.ArgMapping{
 	{SchemaID: "identity-registry-schema", Source: "Query.personInfo(nic:)", Target: "person(nic:)"},
 }
 
-// staticSchema is a SchemaSource that always serves the same SDL.
-type staticSchema string
+// staticSchema is a SchemaSource that always serves sdl, compiled with mappings.
+type staticSchema struct {
+	sdl      string
+	mappings []*graphql.ArgMapping
+}
 
 func (s staticSchema) Active(context.Context) (*schema.CompiledSchema, error) {
-	return schema.Compile(string(s))
+	return schema.Compile(s.sdl, s.mappings)
 }
 
 // failingSchemaSource is a SchemaSource whose lookup always fails.
@@ -162,10 +165,11 @@ func (a *recordingAuditor) RequestReceived(ctx context.Context, _, _ string) {
 	a.traceIDs = append(a.traceIDs, monitoring.GetTraceIDFromContext(ctx))
 }
 
-// newFederator returns a Federator over providers and schemas with personArgMapping.
-func newFederator(t *testing.T, providers federator.ProviderRegistry, schemas federator.SchemaSource) *federator.Federator {
+// newFederator returns a Federator over providers and the schema sdl with
+// personArgMapping.
+func newFederator(t *testing.T, providers federator.ProviderRegistry, sdl string) *federator.Federator {
 	t.Helper()
-	f, err := federator.New(t.Context(), federator.Deps{Providers: providers, Schemas: schemas}, federator.Options{ArgMapping: personArgMapping})
+	f, err := federator.New(federator.Deps{Providers: providers, Schemas: staticSchema{sdl: sdl, mappings: personArgMapping}})
 	require.NoError(t, err)
 	return f
 }
@@ -194,17 +198,17 @@ type testConfig struct {
 	Providers  []provider.Config
 }
 
-// newTestService builds a Service from cfg and schemas with the real PDP,
-// consent and provider clients, the way cmd/oe/main.go does.
-func newTestService(t *testing.T, cfg *testConfig, schemas federator.SchemaSource) *Service {
+// newTestService builds a Service from cfg and the schema sdl with the real
+// PDP, consent and provider clients, the way cmd/oe/main.go does.
+func newTestService(t *testing.T, cfg *testConfig, sdl string) *Service {
 	t.Helper()
 
 	registry, err := provider.NewRegistry(cfg.Providers...)
 	require.NoError(t, err)
-	f, err := federator.New(t.Context(), federator.Deps{
+	f, err := federator.New(federator.Deps{
 		Providers: federator.ProviderLookup(registry.Get),
-		Schemas:   schemas,
-	}, federator.Options{ArgMapping: cfg.ArgMapping})
+		Schemas:   staticSchema{sdl: sdl, mappings: cfg.ArgMapping},
+	})
 	require.NoError(t, err)
 
 	var p Policy = policy.AllowAll{}
@@ -219,7 +223,7 @@ func newTestService(t *testing.T, cfg *testConfig, schemas federator.SchemaSourc
 }
 
 func TestNewService(t *testing.T) {
-	f := newFederator(t, fakeRegistry{}, staticSchema(personSchemaSDL))
+	f := newFederator(t, fakeRegistry{}, personSchemaSDL)
 
 	for name, tc := range map[string]struct {
 		federator Federator
@@ -282,7 +286,7 @@ func TestAnswer_WithMockSchema(t *testing.T) {
 	}
 
 	// 4. Setup Service
-	s := newTestService(t, cfg, staticSchema(personSchemaSDL))
+	s := newTestService(t, cfg, personSchemaSDL)
 
 	// 5. Answer Query
 	req := graphql.Request{
@@ -377,7 +381,7 @@ func TestAnswer_DataOwnerIdentification(t *testing.T) {
 			ArgMapping: argMapping,
 		}
 
-		return newTestService(t, cfg, staticSchema(schemaSDL)), &capturedOwnerID
+		return newTestService(t, cfg, schemaSDL), &capturedOwnerID
 	}
 
 	assertion := &auth.ConsumerAssertion{Subscriber: "sub-123", ClientID: "app-123"}
@@ -434,7 +438,7 @@ func TestAnswer_PDPDeny(t *testing.T) {
 		PdpURL:     pdpServer.URL,
 		ArgMapping: personArgMapping,
 	}
-	s := newTestService(t, cfg, staticSchema(personSchemaSDL))
+	s := newTestService(t, cfg, personSchemaSDL)
 
 	req := graphql.Request{
 		Query: `query { personInfo(nic: "123") { fullName } }`,
@@ -462,7 +466,7 @@ func TestAnswer_InjectedDeps(t *testing.T) {
 	t.Run("calls the injected PDP and consent engine clients", func(t *testing.T) {
 		pdp := &fakePDP{resp: consentRequired}
 		ce := &fakeCE{resp: &consent.ConsentResponseInternalView{ConsentID: "consent-1", Status: "pending"}}
-		s := newService(t, newFederator(t, fakeRegistry{}, staticSchema(personSchemaSDL)),
+		s := newService(t, newFederator(t, fakeRegistry{}, personSchemaSDL),
 			policy.NewService(pdp, nil), newConsentService(t, ce))
 
 		resp := s.Answer(context.Background(), assertion, req)
@@ -477,7 +481,7 @@ func TestAnswer_InjectedDeps(t *testing.T) {
 	})
 
 	t.Run("rejects consent-required queries without a consent engine", func(t *testing.T) {
-		s := newService(t, newFederator(t, fakeRegistry{}, staticSchema(personSchemaSDL)),
+		s := newService(t, newFederator(t, fakeRegistry{}, personSchemaSDL),
 			policy.NewService(&fakePDP{resp: consentRequired}, nil), consent.NotConfigured{})
 
 		resp := s.Answer(context.Background(), assertion, req)
@@ -489,9 +493,7 @@ func TestAnswer_InjectedDeps(t *testing.T) {
 
 	t.Run("rejects the query when no schema is available", func(t *testing.T) {
 		pdp := &fakePDP{resp: &policy.PdpResponse{AppAuthorized: true}}
-		// Without argument mappings federator.New doesn't load the schema, so the
-		// failure reaches the query.
-		f, err := federator.New(t.Context(), federator.Deps{Providers: fakeRegistry{}, Schemas: failingSchemaSource{}}, federator.Options{})
+		f, err := federator.New(federator.Deps{Providers: fakeRegistry{}, Schemas: failingSchemaSource{}})
 		require.NoError(t, err)
 		s := newService(t, f, policy.NewService(pdp, nil), consent.NotConfigured{})
 
@@ -527,7 +529,7 @@ func TestAnswer_ValidatesAgainstSchema(t *testing.T) {
 		t.Run("rejects a query with a "+tt.name, func(t *testing.T) {
 			pdp := &fakePDP{resp: &policy.PdpResponse{AppAuthorized: true}}
 			identityRegistry := &fakeProvider{}
-			s := newService(t, newFederator(t, fakeRegistry{"identity-registry-schema": identityRegistry}, staticSchema(schemaSDL)),
+			s := newService(t, newFederator(t, fakeRegistry{"identity-registry-schema": identityRegistry}, schemaSDL),
 				policy.NewService(pdp, nil), consent.NotConfigured{})
 
 			resp := s.Answer(context.Background(), &auth.ConsumerAssertion{ApplicationID: "app-123"}, graphql.Request{Query: tt.query})
@@ -678,7 +680,7 @@ func TestAnswer_Consent(t *testing.T) {
 	t.Run("serves the data without asking for consent when none is required", func(t *testing.T) {
 		p := &stubPolicy{}
 		c := &stubConsent{}
-		s := newService(t, newFederator(t, newRegistry(), staticSchema(personSchemaSDL)), p, c)
+		s := newService(t, newFederator(t, newRegistry(), personSchemaSDL), p, c)
 
 		resp := s.Answer(context.Background(), consumer, req)
 
@@ -697,7 +699,7 @@ func TestAnswer_Consent(t *testing.T) {
 			{FieldName: "person.photo", SchemaID: "identity-registry-schema", Owner: &organization},
 		}}}
 		c := &stubConsent{outcome: consent.Outcome{Status: consent.StatusApproved}}
-		s := newService(t, newFederator(t, newRegistry(), staticSchema(personSchemaSDL)), p, c)
+		s := newService(t, newFederator(t, newRegistry(), personSchemaSDL), p, c)
 
 		resp := s.Answer(context.Background(), consumer, req)
 
@@ -722,7 +724,7 @@ func TestAnswer_TraceID(t *testing.T) {
 		t.Helper()
 		p := &stubPolicy{err: &policy.DeniedError{}}
 		auditor := &recordingAuditor{}
-		s, err := NewService(newFederator(t, fakeRegistry{}, staticSchema(personSchemaSDL)), p, &stubConsent{}, auditor)
+		s, err := NewService(newFederator(t, fakeRegistry{}, personSchemaSDL), p, &stubConsent{}, auditor)
 		require.NoError(t, err)
 		return s, p, auditor
 	}

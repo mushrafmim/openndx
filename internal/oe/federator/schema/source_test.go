@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/openndx/openndx/internal/oe/pkg/graphql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -18,7 +19,7 @@ func TestLoad(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "consumer.graphql")
 		require.NoError(t, os.WriteFile(path, []byte(`type Query { fromFile: String }`), 0o600))
 
-		src, err := Load(path)
+		src, err := Load(path, nil)
 		require.NoError(t, err)
 
 		compiled, err := src.Active(context.Background())
@@ -27,7 +28,7 @@ func TestLoad(t *testing.T) {
 	})
 
 	t.Run("serves the same schema for every request", func(t *testing.T) {
-		src, err := FromSDL(`type Query { a: String }`)
+		src, err := FromSDL(`type Query { a: String }`, nil)
 		require.NoError(t, err)
 
 		first, err := src.Active(context.Background())
@@ -40,7 +41,7 @@ func TestLoad(t *testing.T) {
 	t.Run("fails when the file is missing", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "missing.graphql")
 
-		_, err := Load(path)
+		_, err := Load(path, nil)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "read schema file")
 		assert.Contains(t, err.Error(), path)
@@ -50,7 +51,7 @@ func TestLoad(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "broken.graphql")
 		require.NoError(t, os.WriteFile(path, []byte(`type Query {`), 0o600))
 
-		_, err := Load(path)
+		_, err := Load(path, nil)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "compile schema file "+path)
 	})
@@ -59,15 +60,23 @@ func TestLoad(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "invalid.graphql")
 		require.NoError(t, os.WriteFile(path, []byte(`type Query { person: Person }`), 0o600))
 
-		_, err := Load(path)
+		_, err := Load(path, nil)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "compile schema file "+path)
 		assert.Contains(t, err.Error(), "Person")
 	})
 
+	t.Run("fails on an argument mapping the schema doesn't have", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "schema.graphql")
+		require.NoError(t, os.WriteFile(path, []byte(`type Query { a: String }`), 0o600))
+
+		_, err := Load(path, []*graphql.ArgMapping{{SchemaID: "identity-registry-v1", Source: "Query.a(nic:)", Target: "person(nic:)"}})
+		assert.EqualError(t, err, "compile schema file "+path+": argMappings[0].source: Query.a(nic:): field Query.a has no argument nic")
+	})
+
 	t.Run("loads the repository's sample schemas", func(t *testing.T) {
 		for _, path := range []string{"../../../../cmd/oe/schema.graphql", "../../../../tests/integration/schema.graphql"} {
-			_, err := Load(path)
+			_, err := Load(path, nil)
 			require.NoError(t, err, path)
 		}
 	})

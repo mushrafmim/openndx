@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/openndx/openndx/internal/oe/federator/operation"
+	"github.com/openndx/openndx/internal/oe/pkg/graphql"
 	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/vektah/gqlparser/v2/formatter"
 )
@@ -71,7 +72,7 @@ type elementScope struct {
 // buildPlan plans the provider operations for op. Each argument mapping is
 // attached only at its target path, with the value bound from the consumer
 // field that carries it or one of its ancestors.
-func buildPlan(op *operation.Operation, mappings []*operation.ArgumentMapping) (*Plan, error) {
+func buildPlan(op *operation.Operation, mappings []*graphql.ParsedArgMapping) (*Plan, error) {
 	p := &planner{
 		bindings: op.BindArguments(mappings),
 		plan:     &Plan{op: op, sources: map[*operation.Field]*fetch{}},

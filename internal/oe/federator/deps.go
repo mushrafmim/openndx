@@ -6,16 +6,15 @@ package federator
 import (
 	"context"
 	"errors"
-	"fmt"
 
-	"github.com/openndx/openndx/internal/oe/federator/operation"
 	"github.com/openndx/openndx/internal/oe/federator/schema"
 	"github.com/openndx/openndx/internal/oe/pkg/graphql"
 )
 
 // SchemaSource supplies the active consumer schema.
 type SchemaSource interface {
-	// Active returns the compiled schema consumer queries are validated and federated against.
+	// Active returns the compiled schema consumer queries are validated and
+	// federated against, with the argument mappings resolved against it.
 	Active(ctx context.Context) (*schema.CompiledSchema, error)
 }
 
@@ -67,46 +66,19 @@ type Deps struct {
 	Auditor Auditor
 }
 
-// Options configure how queries are federated.
-type Options struct {
-	// ArgMapping maps consumer query arguments to provider query arguments.
-	// New resolves the mappings against the schema Schemas serves when New
-	// runs, so the schema source must not change afterwards.
-	ArgMapping []*graphql.ArgMapping
-}
-
-// New returns a Federator that uses deps and opts.
-// It fails fast on configuration that would reject every request, and on an
-// argument mapping the consumer schema doesn't have.
-func New(ctx context.Context, deps Deps, opts Options) (*Federator, error) {
+// New returns a Federator that uses deps.
+// It fails fast on configuration that would reject every request.
+func New(deps Deps) (*Federator, error) {
 	if deps.Providers == nil {
 		return nil, errors.New("fatal configuration error: a provider registry is required")
 	}
 	if deps.Schemas == nil {
 		return nil, errors.New("fatal configuration error: a schema source is required")
 	}
-	mappings, err := resolveArgMappings(ctx, deps.Schemas, opts.ArgMapping)
-	if err != nil {
-		return nil, fmt.Errorf("fatal configuration error: %w", err)
-	}
 	if deps.Auditor == nil {
 		deps.Auditor = noopAuditor{}
 	}
-	return &Federator{deps: deps, mappings: mappings}, nil
-}
-
-// resolveArgMappings resolves mappings against the active schema. Without
-// mappings the schema isn't loaded, so a schema source that fails reaches
-// Prepare, which reports it per query.
-func resolveArgMappings(ctx context.Context, schemas SchemaSource, mappings []*graphql.ArgMapping) ([]*operation.ArgumentMapping, error) {
-	if len(mappings) == 0 {
-		return nil, nil
-	}
-	compiled, err := schemas.Active(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("load the consumer schema to resolve argMappings: %w", err)
-	}
-	return operation.ResolveArgumentMappings(compiled, mappings)
+	return &Federator{deps: deps}, nil
 }
 
 type noopAuditor struct{}
