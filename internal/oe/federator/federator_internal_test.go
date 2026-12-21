@@ -11,7 +11,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/openndx/openndx/internal/oe/federator/schema"
 	"github.com/openndx/openndx/internal/oe/internals/errors"
 	"github.com/openndx/openndx/internal/oe/pkg/graphql"
 	"github.com/stretchr/testify/assert"
@@ -45,32 +44,23 @@ func federate(ctx context.Context, f *Federator, request graphql.Request) graphq
 // TestNew tests that New fails fast on configuration that would reject every request.
 func TestNew(t *testing.T) {
 	providers := fakeRegistry{}
-	schemas := staticSchema{sdl: "type Query { a: String }"}
+	compiled := compileSchema(t, "type Query { a: String }", nil)
 
 	t.Run("fails without a provider registry", func(t *testing.T) {
-		_, err := New(Deps{Schemas: schemas})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "provider registry is required")
+		_, err := New(nil, compiled, nil)
+		assert.EqualError(t, err, "fatal configuration error: a provider registry is required")
 	})
 
-	t.Run("fails without a schema source", func(t *testing.T) {
-		_, err := New(Deps{Providers: providers})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "schema source is required")
+	t.Run("fails without a consumer schema", func(t *testing.T) {
+		_, err := New(providers, nil, nil)
+		assert.EqualError(t, err, "fatal configuration error: a consumer schema is required")
 	})
 
-	t.Run("succeeds without optional dependencies", func(t *testing.T) {
-		f, err := New(Deps{Providers: providers, Schemas: schemas})
+	t.Run("records nothing without an auditor", func(t *testing.T) {
+		f, err := New(providers, compiled, nil)
 		require.NoError(t, err)
-		assert.NotNil(t, f.deps.Auditor, "a nil Auditor should default to one that records nothing")
+		assert.Equal(t, noopAuditor{}, f.auditor)
 	})
-}
-
-// failingSchemaSource is a SchemaSource whose lookup always fails.
-type failingSchemaSource struct{}
-
-func (failingSchemaSource) Active(context.Context) (*schema.CompiledSchema, error) {
-	return nil, fmt.Errorf("could not find schema.graphql file in any expected location")
 }
 
 // fakeProvider is an in-memory ProviderClient that records the request it receives.
@@ -118,7 +108,7 @@ func TestPrepare(t *testing.T) {
 	req := graphql.Request{Query: `query { personInfo(nic: "123") { fullName } }`}
 
 	t.Run("plans the provider fields the query reads and keeps its operation", func(t *testing.T) {
-		f, err := New(Deps{Providers: fakeRegistry{}, Schemas: staticSchema{sdl: personSchemaSDL, mappings: personArgMappings}})
+		f, err := New(fakeRegistry{}, compileSchema(t, personSchemaSDL, personArgMappings), nil)
 		require.NoError(t, err)
 
 		plan, rejected := f.Prepare(context.Background(), req)
@@ -128,18 +118,6 @@ func TestPrepare(t *testing.T) {
 		ownerID, err := plan.Operation().DataOwnerID("nic")
 		require.NoError(t, err)
 		assert.Equal(t, "123", ownerID, "the operation holds the query's arguments")
-	})
-
-	t.Run("rejects the query when no schema is available", func(t *testing.T) {
-		f, err := New(Deps{Providers: fakeRegistry{}, Schemas: failingSchemaSource{}})
-		require.NoError(t, err)
-
-		plan, rejected := f.Prepare(context.Background(), req)
-
-		assert.Nil(t, plan)
-		require.NotNil(t, rejected)
-		require.NotEmpty(t, rejected.Errors)
-		assert.Contains(t, rejected.Errors[0].(*graphql.JSONError).Message, "No active schema found")
 	})
 }
 
@@ -165,7 +143,7 @@ func TestPrepare_ValidatesAgainstSchema(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run("rejects a query with a "+tt.name, func(t *testing.T) {
-			f, err := New(Deps{Providers: fakeRegistry{}, Schemas: staticSchema{sdl: schemaSDL, mappings: personArgMappings}})
+			f, err := New(fakeRegistry{}, compileSchema(t, schemaSDL, personArgMappings), nil)
 			require.NoError(t, err)
 
 			plan, rejected := f.Prepare(context.Background(), graphql.Request{Query: tt.query})
@@ -189,11 +167,11 @@ func TestExecute(t *testing.T) {
 			"person": map[string]interface{}{"fullName": "Jane Doe"},
 		}}}
 		auditor := &recordingAuditor{}
-		f, err := New(Deps{
-			Providers: fakeRegistry{"identity-registry-schema": identityRegistry},
-			Schemas:   staticSchema{sdl: personSchemaSDL, mappings: personArgMappings},
-			Auditor:   auditor,
-		})
+		f, err := New(
+			fakeRegistry{"identity-registry-schema": identityRegistry},
+			compileSchema(t, personSchemaSDL, personArgMappings),
+			auditor,
+		)
 		require.NoError(t, err)
 
 		resp := federate(context.Background(), f, req)
@@ -215,11 +193,11 @@ func TestExecute(t *testing.T) {
 
 	t.Run("audits a failed provider fetch and reports its fields as null", func(t *testing.T) {
 		auditor := &recordingAuditor{}
-		f, err := New(Deps{
-			Providers: fakeRegistry{"identity-registry-schema": &fakeProvider{err: fmt.Errorf("connection refused")}},
-			Schemas:   staticSchema{sdl: personSchemaSDL, mappings: personArgMappings},
-			Auditor:   auditor,
-		})
+		f, err := New(
+			fakeRegistry{"identity-registry-schema": &fakeProvider{err: fmt.Errorf("connection refused")}},
+			compileSchema(t, personSchemaSDL, personArgMappings),
+			auditor,
+		)
 		require.NoError(t, err)
 
 		resp := federate(context.Background(), f, req)
@@ -236,10 +214,7 @@ func TestExecute(t *testing.T) {
 
 	t.Run("rejects a plan without fetches", func(t *testing.T) {
 		identityRegistry := &fakeProvider{}
-		f, err := New(Deps{
-			Providers: fakeRegistry{"identity-registry-schema": identityRegistry},
-			Schemas:   staticSchema{sdl: personSchemaSDL, mappings: personArgMappings},
-		})
+		f, err := New(fakeRegistry{"identity-registry-schema": identityRegistry}, compileSchema(t, personSchemaSDL, personArgMappings), nil)
 		require.NoError(t, err)
 		plan, rejected := f.Prepare(context.Background(), graphql.Request{Query: `query { personInfo(nic: "123") { __typename } }`})
 		require.Nil(t, rejected)
@@ -301,10 +276,7 @@ func TestPrepare_KeepsQueryValuesOutOfTheLog(t *testing.T) {
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 			t.Cleanup(func() { slog.SetDefault(previous) })
 
-			f, err := New(Deps{
-				Providers: fakeRegistry{"identity-registry-schema": &fakeProvider{}},
-				Schemas:   staticSchema{sdl: schemaSDL},
-			})
+			f, err := New(fakeRegistry{"identity-registry-schema": &fakeProvider{}}, compileSchema(t, schemaSDL, nil), nil)
 			require.NoError(t, err)
 
 			plan, rejected := f.Prepare(context.Background(), tt.request)
@@ -323,9 +295,9 @@ func TestPrepare_KeepsQueryValuesOutOfTheLog(t *testing.T) {
 }
 
 // TestFederate_SharedSchemaConcurrently runs queries in parallel against one
-// cached compiled schema; run with -race to check the schema is only read.
+// compiled schema; run with -race to check the schema is only read.
 func TestFederate_SharedSchemaConcurrently(t *testing.T) {
-	compiled, err := schema.Compile(`
+	compiled := compileSchema(t, `
 		type Query {
 			personInfo(nic: String!): PersonInfo
 		}
@@ -334,14 +306,10 @@ func TestFederate_SharedSchemaConcurrently(t *testing.T) {
 			address: String @sourceInfo(providerField: "person.address", schemaId: "identity-registry-schema")
 		}
 	`, personArgMappings)
-	require.NoError(t, err)
 	identityRegistry := &fakeProvider{resp: graphql.Response{Data: map[string]interface{}{
 		"person": map[string]interface{}{"fullName": "Jane Doe", "address": "Central City"},
 	}}}
-	f, err := New(Deps{
-		Providers: fakeRegistry{"identity-registry-schema": identityRegistry},
-		Schemas:   fixedSchema{compiled},
-	})
+	f, err := New(fakeRegistry{"identity-registry-schema": identityRegistry}, compiled, nil)
 	require.NoError(t, err)
 
 	var wg sync.WaitGroup
@@ -356,11 +324,6 @@ func TestFederate_SharedSchemaConcurrently(t *testing.T) {
 	}
 	wg.Wait()
 }
-
-// fixedSchema is a SchemaSource that serves one compiled schema.
-type fixedSchema struct{ compiled *schema.CompiledSchema }
-
-func (s fixedSchema) Active(context.Context) (*schema.CompiledSchema, error) { return s.compiled, nil }
 
 func TestProviderLookup(t *testing.T) {
 	p := &fakeProvider{}

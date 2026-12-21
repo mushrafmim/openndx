@@ -4,7 +4,6 @@
 package schema
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,23 +18,9 @@ func TestLoad(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "consumer.graphql")
 		require.NoError(t, os.WriteFile(path, []byte(`type Query { fromFile: String }`), 0o600))
 
-		src, err := Load(path, nil)
-		require.NoError(t, err)
-
-		compiled, err := src.Active(context.Background())
+		compiled, err := Load(path, nil)
 		require.NoError(t, err)
 		assert.NotNil(t, compiled.Schema.Query.Fields.ForName("fromFile"))
-	})
-
-	t.Run("serves the same schema for every request", func(t *testing.T) {
-		src, err := FromSDL(`type Query { a: String }`, nil)
-		require.NoError(t, err)
-
-		first, err := src.Active(context.Background())
-		require.NoError(t, err)
-		second, err := src.Active(context.Background())
-		require.NoError(t, err)
-		assert.Same(t, first, second)
 	})
 
 	t.Run("fails when the file is missing", func(t *testing.T) {

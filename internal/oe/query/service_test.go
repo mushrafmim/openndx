@@ -41,21 +41,12 @@ var personArgMapping = []*graphql.ArgMapping{
 	{SchemaID: "identity-registry-schema", Source: "Query.personInfo(nic:)", Target: "person(nic:)"},
 }
 
-// staticSchema is a SchemaSource that always serves sdl, compiled with mappings.
-type staticSchema struct {
-	sdl      string
-	mappings []*graphql.ArgMapping
-}
-
-func (s staticSchema) Active(context.Context) (*schema.CompiledSchema, error) {
-	return schema.Compile(s.sdl, s.mappings)
-}
-
-// failingSchemaSource is a SchemaSource whose lookup always fails.
-type failingSchemaSource struct{}
-
-func (failingSchemaSource) Active(context.Context) (*schema.CompiledSchema, error) {
-	return nil, fmt.Errorf("could not find schema.graphql file in any expected location")
+// compileSchema compiles sdl with mappings, failing the test on an error.
+func compileSchema(t *testing.T, sdl string, mappings []*graphql.ArgMapping) *schema.CompiledSchema {
+	t.Helper()
+	compiled, err := schema.Compile(sdl, mappings)
+	require.NoError(t, err)
+	return compiled
 }
 
 // fakeProvider is an in-memory provider client that records the requests it receives.
@@ -169,7 +160,7 @@ func (a *recordingAuditor) RequestReceived(ctx context.Context, _, _ string) {
 // personArgMapping.
 func newFederator(t *testing.T, providers federator.ProviderRegistry, sdl string) *federator.Federator {
 	t.Helper()
-	f, err := federator.New(federator.Deps{Providers: providers, Schemas: staticSchema{sdl: sdl, mappings: personArgMapping}})
+	f, err := federator.New(providers, compileSchema(t, sdl, personArgMapping), nil)
 	require.NoError(t, err)
 	return f
 }
@@ -205,10 +196,7 @@ func newTestService(t *testing.T, cfg *testConfig, sdl string) *Service {
 
 	registry, err := provider.NewRegistry(cfg.Providers...)
 	require.NoError(t, err)
-	f, err := federator.New(federator.Deps{
-		Providers: federator.ProviderLookup(registry.Get),
-		Schemas:   staticSchema{sdl: sdl, mappings: cfg.ArgMapping},
-	})
+	f, err := federator.New(federator.ProviderLookup(registry.Get), compileSchema(t, sdl, cfg.ArgMapping), nil)
 	require.NoError(t, err)
 
 	var p Policy = policy.AllowAll{}
@@ -489,19 +477,6 @@ func TestAnswer_InjectedDeps(t *testing.T) {
 		require.NotEmpty(t, resp.Errors)
 		extensions := resp.Errors[0].(map[string]interface{})["extensions"].(map[string]interface{})
 		assert.Equal(t, errors.CodeCEError, extensions["code"])
-	})
-
-	t.Run("rejects the query when no schema is available", func(t *testing.T) {
-		pdp := &fakePDP{resp: &policy.PdpResponse{AppAuthorized: true}}
-		f, err := federator.New(federator.Deps{Providers: fakeRegistry{}, Schemas: failingSchemaSource{}})
-		require.NoError(t, err)
-		s := newService(t, f, policy.NewService(pdp, nil), consent.NotConfigured{})
-
-		resp := s.Answer(context.Background(), assertion, req)
-
-		assert.Nil(t, pdp.got, "the query should not reach the PDP without a schema")
-		require.NotEmpty(t, resp.Errors)
-		assert.Contains(t, resp.Errors[0].(*graphql.JSONError).Message, "No active schema found")
 	})
 }
 

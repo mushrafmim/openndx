@@ -39,7 +39,7 @@ func (f *Federator) fetchAll(ctx context.Context, appID string, fetches []*fetch
 	var wg sync.WaitGroup
 
 	for _, ft := range fetches {
-		client, ok := f.deps.Providers.Get(ft.schemaID)
+		client, ok := f.providers.Get(ft.schemaID)
 		if !ok {
 			slog.InfoContext(ctx, "Provider not found", "Schema ID", ft.schemaID)
 			results[ft] = fetchResult{err: fmt.Errorf("no provider is configured for schema %s", ft.schemaID)}
@@ -59,9 +59,9 @@ func (f *Federator) fetchAll(ctx context.Context, appID string, fetches []*fetch
 			response, err := client.Execute(ctx, graphql.Request{Query: ft.query, Variables: ft.variables})
 			if err != nil {
 				slog.InfoContext(ctx, "Request failed to the Provider", "Schema ID", ft.schemaID, "Error", err)
-				f.deps.Auditor.ProviderFetch(ctx, audit, nil, err)
+				f.auditor.ProviderFetch(ctx, audit, nil, err)
 			} else {
-				f.deps.Auditor.ProviderFetch(ctx, audit, &response, nil)
+				f.auditor.ProviderFetch(ctx, audit, &response, nil)
 			}
 
 			mu.Lock()

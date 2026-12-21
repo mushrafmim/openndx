@@ -9,6 +9,7 @@ import (
 	"log/slog"
 
 	"github.com/openndx/openndx/internal/oe/federator/operation"
+	"github.com/openndx/openndx/internal/oe/federator/schema"
 	"github.com/openndx/openndx/internal/oe/internals/errors"
 	"github.com/openndx/openndx/internal/oe/pkg/graphql"
 	"github.com/vektah/gqlparser/v2/gqlerror"
@@ -19,7 +20,26 @@ import (
 // what a plan reads is decided between the two, outside the Federator.
 // Build one with New.
 type Federator struct {
-	deps Deps
+	providers ProviderRegistry
+	// schema is shared by all requests and must not be modified.
+	schema  *schema.CompiledSchema
+	auditor Auditor
+}
+
+// New returns a Federator that plans queries against compiled and fetches from
+// providers, recording each provider fetch with auditor. A nil auditor records
+// nothing. It fails fast on configuration that would reject every request.
+func New(providers ProviderRegistry, compiled *schema.CompiledSchema, auditor Auditor) (*Federator, error) {
+	if providers == nil {
+		return nil, stderrors.New("fatal configuration error: a provider registry is required")
+	}
+	if compiled == nil {
+		return nil, stderrors.New("fatal configuration error: a consumer schema is required")
+	}
+	if auditor == nil {
+		auditor = noopAuditor{}
+	}
+	return &Federator{providers: providers, schema: compiled, auditor: auditor}, nil
 }
 
 // createErrorResponse creates a GraphQL error response with the given message and optional extensions
@@ -45,7 +65,7 @@ func createErrorResponseWithCode(message string, code string) graphql.Response {
 	})
 }
 
-// Prepare parses the request's query, validates it against the active schema,
+// Prepare parses the request's query, validates it against the consumer schema,
 // normalizes it and plans the provider fetches that answer it. When the query
 // can't be planned, it returns the error response to send instead of a plan.
 func (f *Federator) Prepare(ctx context.Context, request graphql.Request) (*Plan, *graphql.Response) {
@@ -57,32 +77,19 @@ func (f *Federator) Prepare(ctx context.Context, request graphql.Request) (*Plan
 		return nil, invalidQueryResponse(gqlerror.List{parseErr})
 	}
 
-	compiled, err := f.deps.Schemas.Active(ctx)
-	if err != nil {
-		slog.ErrorContext(ctx, "Failed to load the active schema", "Error", err)
-		return nil, &graphql.Response{
-			Data: nil,
-			Errors: []interface{}{
-				&graphql.JSONError{
-					Message: "No active schema found.",
-				},
-			},
-		}
-	}
-
-	if errs := validateQuery(compiled.Schema, query); len(errs) > 0 {
+	if errs := validateQuery(f.schema.Schema, query); len(errs) > 0 {
 		slog.InfoContext(ctx, "Query failed validation against the schema", "rules", failedRules(errs))
 		return nil, invalidQueryResponse(errs)
 	}
 
-	op, err := operation.Build(compiled, query, request.OperationName, request.Variables)
+	op, err := operation.Build(f.schema, query, request.OperationName, request.Variables)
 	if err != nil {
 		// An error in a variable can quote the variable's value.
 		slog.InfoContext(ctx, "Failed to normalize query")
 		return nil, operationErrorResponse(err)
 	}
 
-	plan, err := buildPlan(op, compiled.ArgMappings())
+	plan, err := buildPlan(op, f.schema.ArgMappings())
 	if err != nil {
 		slog.InfoContext(ctx, "Failed to plan query", "Error", err)
 		resp := createErrorResponseWithCode(err.Error(), errors.CodeBadRequest)

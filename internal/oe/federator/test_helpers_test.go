@@ -4,18 +4,17 @@
 package federator
 
 import (
-	"context"
+	"testing"
 
 	"github.com/openndx/openndx/internal/oe/federator/schema"
 	"github.com/openndx/openndx/internal/oe/pkg/graphql"
+	"github.com/stretchr/testify/require"
 )
 
-// staticSchema is a SchemaSource that always serves sdl, compiled with mappings.
-type staticSchema struct {
-	sdl      string
-	mappings []*graphql.ArgMapping
-}
-
-func (s staticSchema) Active(context.Context) (*schema.CompiledSchema, error) {
-	return schema.Compile(s.sdl, s.mappings)
+// compileSchema compiles sdl with mappings, failing the test on an error.
+func compileSchema(t *testing.T, sdl string, mappings []*graphql.ArgMapping) *schema.CompiledSchema {
+	t.Helper()
+	compiled, err := schema.Compile(sdl, mappings)
+	require.NoError(t, err)
+	return compiled
 }

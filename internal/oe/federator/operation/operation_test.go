@@ -4,7 +4,6 @@
 package operation
 
 import (
-	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -367,12 +366,10 @@ func TestDataOwnerID(t *testing.T) {
 // variables, and two data owners.
 func TestBuild_SampleSchema(t *testing.T) {
 	// The argument mappings in cmd/oe/config.example.yaml.
-	src, err := schema.Load("../../../../cmd/oe/schema.graphql", []*graphql.ArgMapping{
+	compiled, err := schema.Load("../../../../cmd/oe/schema.graphql", []*graphql.ArgMapping{
 		{SchemaID: "identity-registry-v1", Source: "Query.personInfo(nic:)", Target: "person(nic:)"},
 		{SchemaID: "civil-registry-v1", Source: "Query.personInfo(nic:)", Target: "getPersonInfo(nic:)"},
 	})
-	require.NoError(t, err)
-	compiled, err := src.Active(context.Background())
 	require.NoError(t, err)
 
 	doc, err := parser.ParseQuery(&ast.Source{Name: "Query", Input: `
