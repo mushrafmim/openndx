@@ -17,10 +17,10 @@ import (
 // operation, the plan and the results, not on how the results were fetched.
 
 // results returns one successful result per fetch, keyed by schema ID.
-func results(p *Plan, data map[string]map[string]interface{}) map[*fetch]fetchResult {
-	out := map[*fetch]fetchResult{}
+func results(p *Plan, data map[string]map[string]interface{}) map[*Fetch]FetchResult {
+	out := map[*Fetch]FetchResult{}
 	for _, f := range p.fetches {
-		out[f] = fetchResult{response: graphql.Response{Data: data[f.schemaID]}}
+		out[f] = FetchResult{response: graphql.Response{Data: data[f.schemaID]}}
 	}
 	return out
 }
@@ -67,7 +67,7 @@ func TestMerge(t *testing.T) {
 		res := results(p, map[string]map[string]interface{}{"identity-registry-v1": identityRegistryData})
 		for f := range res {
 			if f.schemaID == "vehicle-registry-v1" {
-				res[f] = fetchResult{err: fmt.Errorf("connection refused")}
+				res[f] = FetchResult{err: fmt.Errorf("connection refused")}
 			}
 		}
 
@@ -120,7 +120,7 @@ func TestMerge(t *testing.T) {
 		op, p := planFor(t, `{ personInfo(nic: "1") { fullName tags } }`, nil)
 		res := results(p, nil)
 		for f := range res {
-			res[f] = fetchResult{response: graphql.Response{
+			res[f] = FetchResult{response: graphql.Response{
 				Data: map[string]interface{}{"person": map[string]interface{}{"fullName": "Jane", "tags": nil}},
 				Errors: []interface{}{
 					map[string]interface{}{"message": "tags unavailable", "path": []interface{}{"person", "tags"}},

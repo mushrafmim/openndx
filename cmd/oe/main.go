@@ -22,6 +22,7 @@ import (
 	"github.com/openndx/openndx/internal/oe/federator"
 	"github.com/openndx/openndx/internal/oe/federator/schema"
 	"github.com/openndx/openndx/internal/oe/middleware"
+	"github.com/openndx/openndx/internal/oe/plan"
 	"github.com/openndx/openndx/internal/oe/policy"
 	"github.com/openndx/openndx/internal/oe/provider"
 	"github.com/openndx/openndx/internal/oe/query"
@@ -130,12 +131,12 @@ func newQueryService(config *Config, consumerSchema *schema.CompiledSchema, audi
 		return nil, fmt.Errorf("initialize federator: %w", err)
 	}
 
-	var decider query.Policy = policy.AllowAll{}
+	var decider plan.Authorizer = policy.AllowAll{}
 	if config.PDP.URL != "" {
 		decider = policy.NewService(policy.NewPdpClient(config.PDP.URL), auditor)
 	}
 
-	var obtainer query.Consent = consent.NotConfigured{}
+	var obtainer plan.ConsentObtainer = consent.NotConfigured{}
 	if config.ConsentEngine.URL != "" {
 		consentService, err := consent.NewService(consent.NewCEServiceClient(config.ConsentEngine.URL), config.ConsentEngine.OwnerIDArgName, auditor)
 		if err != nil {

@@ -18,20 +18,20 @@ import (
 )
 
 // Plan is the set of provider operations that answer a normalized consumer
-// operation, and how each consumer field maps back to them. Prepare makes one
-// and Execute runs it.
+// operation, and how each consumer field maps back to them. Prepare makes one;
+// its fetches are sent with Fetch and their results merged with Merge.
 type Plan struct {
 	// op is the normalized consumer operation the plan answers.
 	op *operation.Operation
-	// fetches run in parallel: every fetch depends only on the consumer's arguments.
-	fetches []*fetch
+	// fetches depend only on the consumer's arguments, so they may run in parallel.
+	fetches []*Fetch
 	// sources maps each consumer field that reads provider data directly (a leaf,
 	// or a list whose items are read relative to it) to the fetch that serves it.
-	sources map[*operation.Field]*fetch
+	sources map[*operation.Field]*Fetch
 }
 
-// fetch is one provider operation.
-type fetch struct {
+// Fetch is one provider operation of a Plan.
+type Fetch struct {
 	schemaID string
 	// query is the printed provider operation. It declares one variable per
 	// mapped argument, so its text doesn't depend on the argument values.
@@ -61,7 +61,7 @@ type providerArgument struct {
 // elementScope is the provider list whose items the fields inside a consumer list
 // field are read from.
 type elementScope struct {
-	fetch *fetch
+	fetch *Fetch
 	// declared is the list's providerField: its items' fields are declared
 	// relative to it, or by their last path segment.
 	declared string
@@ -75,8 +75,8 @@ type elementScope struct {
 func buildPlan(op *operation.Operation, mappings []*graphql.ParsedArgMapping) (*Plan, error) {
 	p := &planner{
 		bindings: op.BindArguments(mappings),
-		plan:     &Plan{op: op, sources: map[*operation.Field]*fetch{}},
-		byKey:    map[string]*fetch{},
+		plan:     &Plan{op: op, sources: map[*operation.Field]*Fetch{}},
+		byKey:    map[string]*Fetch{},
 	}
 	if err := p.fields(op.Fields, nil); err != nil {
 		return nil, err
@@ -100,6 +100,12 @@ func (p *Plan) Operation() *operation.Operation {
 	return p.op
 }
 
+// Fetches returns the provider operations of p. Each depends only on the
+// consumer's arguments, not on another fetch.
+func (p *Plan) Fetches() []*Fetch {
+	return p.fetches
+}
+
 // RequiredFields returns the provider fields access control must allow before p
 // runs: every leaf the plan reads, once.
 func (p *Plan) RequiredFields() []ProviderField {
@@ -120,7 +126,7 @@ func (p *Plan) RequiredFields() []ProviderField {
 type planner struct {
 	bindings []operation.ArgumentBinding
 	plan     *Plan
-	byKey    map[string]*fetch
+	byKey    map[string]*Fetch
 }
 
 // fields plans fields. scope is nil outside a provider list.
@@ -179,7 +185,7 @@ func (p *planner) field(field *operation.Field, scope *elementScope) error {
 
 // fetchFor returns the fetch that serves field: the one for its schema with the
 // same mapped arguments, created on first use.
-func (p *planner) fetchFor(field *operation.Field) (*fetch, error) {
+func (p *planner) fetchFor(field *operation.Field) (*Fetch, error) {
 	info := field.SourceInfo
 	args, err := p.arguments(field)
 	if err != nil {
@@ -199,7 +205,7 @@ func (p *planner) fetchFor(field *operation.Field) (*fetch, error) {
 		return f, nil
 	}
 
-	f := &fetch{
+	f := &Fetch{
 		schemaID: info.SchemaID,
 		key:      key.String(),
 		root:     &selectionNode{},
@@ -268,7 +274,7 @@ func consumerArgType(binding operation.ArgumentBinding) (*ast.Type, error) {
 }
 
 // addField adds the provider field at path to the operation, once.
-func (f *fetch) addField(path string) {
+func (f *Fetch) addField(path string) {
 	if slices.Contains(f.fields, path) {
 		return
 	}
@@ -283,7 +289,7 @@ func (f *fetch) addField(path string) {
 // characters that aren't valid in a GraphQL name replaced by "_", and the values
 // of its variables. Each mapped argument is a variable named after the
 // argument, with a numeric suffix when the name is already taken.
-func (f *fetch) print() (string, map[string]any) {
+func (f *Fetch) print() (string, map[string]any) {
 	var definitions ast.VariableDefinitionList
 	var variables map[string]any
 	for _, arg := range f.args {

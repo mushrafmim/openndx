@@ -16,8 +16,9 @@ import (
 )
 
 // Federator splits consumer queries across providers and merges their responses.
-// Prepare plans a query and Execute runs the plan. Whether the consumer may read
-// what a plan reads is decided between the two, outside the Federator.
+// Prepare plans a query, Fetch sends each of the plan's fetches and Merge builds
+// the consumer response from their results. Whether the consumer may read what a
+// plan reads, and when each fetch runs, is decided outside the Federator.
 // Build one with New.
 type Federator struct {
 	providers ProviderRegistry

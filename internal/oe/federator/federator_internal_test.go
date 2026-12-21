@@ -31,14 +31,18 @@ var personArgMappings = []*graphql.ArgMapping{
 	{SchemaID: "identity-registry-schema", Source: "Query.personInfo(nic:)", Target: "person(nic:)"},
 }
 
-// federate prepares request and executes the plan, as query.Service does once
-// access is allowed.
+// federate prepares request, sends each of the plan's fetches and merges their
+// results, as the query plan's executor does once access is allowed.
 func federate(ctx context.Context, f *Federator, request graphql.Request) graphql.Response {
 	plan, rejected := f.Prepare(ctx, request)
 	if rejected != nil {
 		return *rejected
 	}
-	return f.Execute(ctx, "app-123", plan)
+	results := map[*Fetch]FetchResult{}
+	for _, fetch := range plan.Fetches() {
+		results[fetch] = f.Fetch(ctx, "app-123", fetch)
+	}
+	return f.Merge(ctx, plan, results)
 }
 
 // TestNew tests that New fails fast on configuration that would reject every request.
@@ -159,7 +163,7 @@ func TestPrepare_ValidatesAgainstSchema(t *testing.T) {
 	}
 }
 
-func TestExecute(t *testing.T) {
+func TestFetchAndMerge(t *testing.T) {
 	req := graphql.Request{Query: `query { personInfo(nic: "123") { fullName } }`}
 
 	t.Run("sends sub-queries through the provider client and audits them", func(t *testing.T) {
@@ -212,6 +216,22 @@ func TestExecute(t *testing.T) {
 		assert.EqualError(t, auditor.errs[0], "connection refused")
 	})
 
+	t.Run("reports the fields of a schema without a provider as null, without a provider call", func(t *testing.T) {
+		auditor := &recordingAuditor{}
+		f, err := New(fakeRegistry{}, compileSchema(t, personSchemaSDL, personArgMappings), auditor)
+		require.NoError(t, err)
+
+		resp := federate(context.Background(), f, req)
+
+		assert.Equal(t, map[string]interface{}{"fullName": nil}, resp.Data["personInfo"])
+		assert.Equal(t, []interface{}{map[string]interface{}{
+			"message":    "Failed to fetch data from provider for schema identity-registry-schema",
+			"path":       []any{"personInfo", "fullName"},
+			"extensions": map[string]interface{}{"code": errors.CodeProviderError},
+		}}, resp.Errors)
+		assert.Empty(t, auditor.fetches, "no provider was called, so none is audited")
+	})
+
 	t.Run("rejects a plan without fetches", func(t *testing.T) {
 		identityRegistry := &fakeProvider{}
 		f, err := New(fakeRegistry{"identity-registry-schema": identityRegistry}, compileSchema(t, personSchemaSDL, personArgMappings), nil)
@@ -219,7 +239,9 @@ func TestExecute(t *testing.T) {
 		plan, rejected := f.Prepare(context.Background(), graphql.Request{Query: `query { personInfo(nic: "123") { __typename } }`})
 		require.Nil(t, rejected)
 
-		resp := f.Execute(context.Background(), "app-123", plan)
+		require.Empty(t, plan.Fetches())
+
+		resp := f.Merge(context.Background(), plan, map[*Fetch]FetchResult{})
 
 		assert.Nil(t, resp.Data)
 		assert.Equal(t, []interface{}{map[string]interface{}{"message": "No valid service queries found in the request"}}, resp.Errors)

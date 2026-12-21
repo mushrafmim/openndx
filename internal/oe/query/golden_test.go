@@ -37,6 +37,7 @@ import (
 	"github.com/openndx/openndx/internal/oe/federator/schema"
 	"github.com/openndx/openndx/internal/oe/middleware"
 	"github.com/openndx/openndx/internal/oe/pkg/graphql"
+	"github.com/openndx/openndx/internal/oe/plan"
 	"github.com/openndx/openndx/internal/oe/policy"
 	"github.com/openndx/openndx/internal/oe/provider"
 	"github.com/openndx/openndx/internal/oe/query"
@@ -375,11 +376,11 @@ func newGoldenService(t *testing.T, env *goldenEnv) *query.Service {
 	f, err := federator.New(federator.ProviderLookup(providers.Get), compiled, auditor)
 	require.NoError(t, err)
 
-	var decider query.Policy = policy.AllowAll{}
+	var decider plan.Authorizer = policy.AllowAll{}
 	if env.pdpURL != "" {
 		decider = policy.NewService(policy.NewPdpClient(env.pdpURL), auditor)
 	}
-	var obtainer query.Consent = consent.NotConfigured{}
+	var obtainer plan.ConsentObtainer = consent.NotConfigured{}
 	if env.consentURL != "" {
 		obtainer, err = consent.NewService(consent.NewCEServiceClient(env.consentURL), "nic", auditor)
 		require.NoError(t, err)

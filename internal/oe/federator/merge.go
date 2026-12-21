@@ -20,7 +20,7 @@ import (
 // with an error at its path, and a null in a non-null field propagates to the
 // nearest nullable ancestor, as the spec's value completion does. Errors in
 // provider responses are passed on.
-func merge(op *operation.Operation, p *Plan, results map[*fetch]fetchResult) graphql.Response {
+func merge(op *operation.Operation, p *Plan, results map[*Fetch]FetchResult) graphql.Response {
 	m := &merger{plan: p, results: results}
 	data, failed := m.object(op.Fields, "Query", nil, nil)
 	if failed {
@@ -32,7 +32,7 @@ func merge(op *operation.Operation, p *Plan, results map[*fetch]fetchResult) gra
 
 type merger struct {
 	plan    *Plan
-	results map[*fetch]fetchResult
+	results map[*Fetch]FetchResult
 	errors  []interface{}
 }
 

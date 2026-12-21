@@ -21,6 +21,7 @@ import (
 	"github.com/openndx/openndx/internal/oe/federator/schema"
 	"github.com/openndx/openndx/internal/oe/internals/errors"
 	"github.com/openndx/openndx/internal/oe/pkg/graphql"
+	"github.com/openndx/openndx/internal/oe/plan"
 	"github.com/openndx/openndx/internal/oe/policy"
 	"github.com/openndx/openndx/internal/oe/provider"
 	"github.com/stretchr/testify/assert"
@@ -133,7 +134,7 @@ func (c *stubConsent) Obtain(_ context.Context, appID string, query consent.Quer
 }
 
 // stubFederator is a Federator whose plans read nothing and that records
-// whether a plan was executed.
+// whether a plan's response was merged.
 type stubFederator struct {
 	executed bool
 }
@@ -142,7 +143,11 @@ func (f *stubFederator) Prepare(context.Context, graphql.Request) (*federator.Pl
 	return &federator.Plan{}, nil
 }
 
-func (f *stubFederator) Execute(context.Context, string, *federator.Plan) graphql.Response {
+func (f *stubFederator) Fetch(context.Context, string, *federator.Fetch) federator.FetchResult {
+	return federator.FetchResult{}
+}
+
+func (f *stubFederator) Merge(context.Context, *federator.Plan, map[*federator.Fetch]federator.FetchResult) graphql.Response {
 	f.executed = true
 	return graphql.Response{Data: map[string]interface{}{}}
 }
@@ -175,7 +180,7 @@ func newConsentService(t *testing.T, client consent.Client) *consent.Service {
 }
 
 // newService returns a Service with f, p and c that records nothing.
-func newService(t *testing.T, f Federator, p Policy, c Consent) *Service {
+func newService(t *testing.T, f Federator, p plan.Authorizer, c plan.ConsentObtainer) *Service {
 	t.Helper()
 	s, err := NewService(f, p, c, nil)
 	require.NoError(t, err)
@@ -199,11 +204,11 @@ func newTestService(t *testing.T, cfg *testConfig, sdl string) *Service {
 	f, err := federator.New(federator.ProviderLookup(registry.Get), compileSchema(t, sdl, cfg.ArgMapping), nil)
 	require.NoError(t, err)
 
-	var p Policy = policy.AllowAll{}
+	var p plan.Authorizer = policy.AllowAll{}
 	if cfg.PdpURL != "" {
 		p = policy.NewService(policy.NewPdpClient(cfg.PdpURL), nil)
 	}
-	var c Consent = consent.NotConfigured{}
+	var c plan.ConsentObtainer = consent.NotConfigured{}
 	if cfg.CeURL != "" {
 		c = newConsentService(t, consent.NewCEServiceClient(cfg.CeURL))
 	}
@@ -215,8 +220,8 @@ func TestNewService(t *testing.T) {
 
 	for name, tc := range map[string]struct {
 		federator Federator
-		policy    Policy
-		consent   Consent
+		policy    plan.Authorizer
+		consent   plan.ConsentObtainer
 		want      string
 	}{
 		"fails without a federator":    {nil, policy.AllowAll{}, consent.NotConfigured{}, "a federator is required"},
@@ -728,4 +733,14 @@ func TestAnswer_TraceID(t *testing.T) {
 		assert.Equal(t, []string{"trace-1"}, auditor.traceIDs)
 		assert.Equal(t, "trace-1", p.traceID)
 	})
+}
+
+// TestErrorResponseFor tests that an error from no step, which a plan the
+// planner never makes would give, still rejects the query.
+func TestErrorResponseFor(t *testing.T) {
+	resp := errorResponseFor(context.Background(), stderrors.New("plan has nodes whose dependencies never finish"))
+
+	assert.Nil(t, resp.Data)
+	assert.Equal(t, []interface{}{map[string]interface{}{"message": "Internal server error"}}, resp.Errors,
+		"the error's text stays out of the response")
 }

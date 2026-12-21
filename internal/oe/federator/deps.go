@@ -44,7 +44,7 @@ type ProviderFetch struct {
 	RequestedFields []string
 }
 
-// Auditor records the provider fetches Execute makes.
+// Auditor records the provider fetches Fetch makes.
 type Auditor interface {
 	ProviderFetch(ctx context.Context, fetch ProviderFetch, resp *graphql.Response, err error)
 }

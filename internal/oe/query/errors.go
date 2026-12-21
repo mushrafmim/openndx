@@ -4,17 +4,42 @@
 package query
 
 import (
+	"context"
 	stderrors "errors"
+	"log/slog"
 
 	"github.com/openndx/openndx/internal/oe/consent"
 	"github.com/openndx/openndx/internal/oe/federator/operation"
 	"github.com/openndx/openndx/internal/oe/internals/errors"
 	"github.com/openndx/openndx/internal/oe/pkg/graphql"
+	"github.com/openndx/openndx/internal/oe/plan"
 	"github.com/openndx/openndx/internal/oe/policy"
 )
 
 // The functions below turn the access steps' errors and outcomes into the
 // consumer's error responses and their codes.
+
+// errorResponseFor reports err, which stopped a plan's run. The node in a
+// *plan.StepError says which step rejected the query, since an error that only
+// one step knows maps to that step's code.
+func errorResponseFor(ctx context.Context, err error) graphql.Response {
+	var stepErr *plan.StepError
+	var notApproved *plan.NotApprovedError
+	switch {
+	case stderrors.As(err, &notApproved):
+		return notApprovedResponse(notApproved.Outcome)
+	case stderrors.As(err, &stepErr):
+		switch stepErr.Node.(type) {
+		case *plan.Authorize:
+			return policyErrorResponse(stepErr.Err)
+		case *plan.Consent:
+			return consentErrorResponse(stepErr.Err)
+		}
+	}
+	// A plan that can't run is a bug in the planner, not in the query.
+	slog.ErrorContext(ctx, "Failed to run the query plan", "error", err)
+	return errorResponse("Internal server error", nil)
+}
 
 // policyErrorResponse reports an error from the policy decision.
 func policyErrorResponse(err error) graphql.Response {
