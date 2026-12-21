@@ -13,8 +13,6 @@ import (
 )
 
 // Load reads the consumer schema file at path and compiles it with mappings.
-// The OE loads it once at startup: to change the schema or the argument
-// mappings, deploy a new configuration and restart.
 func Load(path string, mappings []*graphql.ArgMapping) (*CompiledSchema, error) {
 	sdl, err := os.ReadFile(path) //nolint:gosec // schemaPath from the operator's config file
 	if err != nil {
